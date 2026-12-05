@@ -828,8 +828,47 @@ export default {
         const libraryTools = el('div', 'l2d-library-tools');
         libraryTools.append(search, sort, clearAll, settingsButton);
         head.append(libraryTitle, libraryTools);
+        const runtimeBanner = el('div', 'l2d-runtime-banner');
+        runtimeBanner.hidden = true;
+        const runtimeBannerText = el('span', 'l2d-runtime-banner-text');
+        const runtimeBannerBtn = el('button', 'l2d-btn sm primary', t('一键更新运行时', 'Update runtimes'));
+        runtimeBannerBtn.type = 'button';
+        runtimeBanner.append(runtimeBannerText, runtimeBannerBtn);
+        async function refreshRuntimeBanner() {
+          const info = await ctx.invoke('installedRuntimeStatus', []).catch(() => null);
+          if (disposed) return;
+          const count = Array.isArray(info?.outdated) ? info.outdated.length : 0;
+          runtimeBanner.hidden = count === 0;
+          runtimeBannerBtn.disabled = state.busy || count === 0;
+          if (count > 0) {
+            const names = info.outdated.slice(0, 3).map(x => (zh ? x.nameZh : x.nameEn) || x.id).join('、');
+            runtimeBannerText.textContent = t(
+              `检测到 ${count} 个已装形象可无损升级运行时（${names}${count > 3 ? ' 等' : ''}），保留模型与装扮设置不变。`,
+              `${count} installed figure(s) (${names}${count > 3 ? ', …' : ''}) can update their runtime without changing models or settings.`,
+            );
+          }
+        }
+        runtimeBannerBtn.addEventListener('click', async () => {
+          if (state.busy) return;
+          runtimeBannerBtn.disabled = true;
+          setBusy(true, t('更新已装形象运行时…', 'Updating installed runtimes…'));
+          try {
+            const res = await ctx.invoke('refreshInstalledRuntimes', []);
+            if (disposed) return;
+            const n = Array.isArray(res?.updated) ? res.updated.length : 0;
+            ui.toast(t(`已更新 ${n} 个形象的运行时，正在穿戴的形象切换一次装扮即可生效`, `Updated ${n} figure runtime(s). Switch figures once if currently worn.`), 'ok');
+            log.append(t(`运行时已更新 · ${n} 个已装形象`, `Updated runtime · ${n} installed figure(s)`), 'ok');
+            await refreshRuntimeBanner();
+          } catch (e) {
+            if (!disposed) ui.toast(t('运行时更新失败：', 'Runtime update failed: ') + text(e), 'bad');
+          } finally {
+            setBusy(false);
+            runtimeBannerBtn.disabled = state.busy;
+          }
+        });
+
         const dashboard = el('div', 'l2d-workbench-tools');
-        dashboard.append(operation, head);
+        dashboard.append(operation, runtimeBanner, head);
         sheet.body.append(dashboard);
         const workspace = el('div', 'l2d-workspace');
         const assistDock = el('div', 'l2d-assist-dock');
@@ -1077,7 +1116,7 @@ export default {
         function paint() {
           if (!state.busy && modal && !state.builds.some(b => b.id === editingId)) closeEdit();
           if (!state.busy) paintStatus();
-          renderGrid();
+          renderGrid(); void refreshRuntimeBanner();
         }
 
         async function deletePack(id) {
@@ -1335,6 +1374,29 @@ export default {
             const discard = await ui.confirm({ title: t('放弃未保存的修改？', 'Discard unsaved edits?'), body: t('切换到另一份模型包。', 'Open the other pack.') });
             if (!discard || disposed || state.busy) { editLoading = false; return; }
           }
+          if (b.kind === 'bongocat') {
+            editReturnFocus = focusSelector;
+            cropEditor?.dispose(); cropEditor = null;
+            modal?.close(); modal?.remove(); modal = null;
+            const bongoUi = await openBongoManagerDialog({
+              ctx, doc, el, t, zh, build: b, accessibleModal, setBusy,
+              onSaved: async (res) => {
+                if (res?.builds) { state.builds = res.builds; paint(); }
+                else await refresh();
+              },
+              onCloseModal: () => closeEdit(),
+            });
+            editLoading = false;
+            if (disposed || !bongoUi) return;
+            editingId = b.id;
+            modal = bongoUi.modal;
+            editDirty = bongoUi.isDirty;
+            for (const c of grid.querySelectorAll('.l2d-card')) c.classList.toggle('selected', c.dataset.id === editingId);
+            shell.appendChild(modal);
+            modal.showModal();
+            modal.querySelector('#l2d-bongo-name')?.focus({ preventScroll: true });
+            return;
+          }
           const d = await ctx.invoke('detail', [b.id]).catch(() => null);
           editLoading = false;
           if (disposed || state.busy) return;
@@ -1477,7 +1539,140 @@ export default {
           flip.checked = d.allowFlip !== false;
           flipLabel.append(el('span', 'l2d-label', t('允许左右翻面', 'Allow horizontal flipping')), flip);
           if (typeof d.allowFlip === 'boolean') appearanceControls.appendChild(flipLabel);
+
+          const shadowSwitch = el('input', 'l2d-switch');
+          shadowSwitch.type = 'checkbox';
+          shadowSwitch.setAttribute('role', 'switch');
+          shadowSwitch.checked = d.groundShadow !== false;
+          if (typeof d.groundShadow === 'boolean') {
+            const shadowField = el('div', 'l2d-field');
+            const shadowLabel = el('label', 'l2d-label-row');
+            const shadowHint = el('p', 'l2d-hint', t('控制角色脚下的半透明椭圆阴影（半身取景或桌面挂件建议关闭）。', 'Shows the oval shadow beneath the figure. Turn off for upper-body or pinned desktop widgets.'));
+            shadowHint.id = 'l2d-ground-shadow-hint';
+            shadowSwitch.setAttribute('aria-describedby', shadowHint.id);
+            shadowLabel.append(el('span', 'l2d-label', t('显示脚底阴影', 'Ground shadow')), shadowSwitch);
+            shadowField.append(shadowLabel, shadowHint);
+            appearanceControls.appendChild(shadowField);
+          }
           if (appearanceControls.childElementCount) appearancePane.append(appearanceControls);
+
+          let placement = d.placement === 'windows' ? 'floor' : d.placement;
+          const snapSwitch = el('input', 'l2d-switch');
+          snapSwitch.type = 'checkbox';
+          snapSwitch.setAttribute('role', 'switch');
+          snapSwitch.checked = d.snapEdges?.windowTop ?? (d.windowSnap === true || d.placement === 'windows');
+          const sideSnapSwitch = el('input', 'l2d-switch');
+          sideSnapSwitch.type = 'checkbox';
+          sideSnapSwitch.setAttribute('role', 'switch');
+          sideSnapSwitch.checked = Boolean(d.snapEdges?.screenSides);
+          const snapPoseSelect = el('select', 'l2d-input');
+          snapPoseSelect.setAttribute('aria-label', t('贴靠停驻姿态', 'Docked pose'));
+          {
+            const defPose = el('option', '', t('保持常态（不强绑坐姿）', 'Keep normal idle (no forced sit)'));
+            defPose.value = '';
+            snapPoseSelect.append(defPose);
+            for (const p of d.availablePoses || []) {
+              const o = el('option', '', `${p.labelZh} (${p.kind === 'motion' ? t('动作', 'Motion') : t('表情', 'Expr')})`);
+              o.value = p.id;
+              snapPoseSelect.append(o);
+            }
+            snapPoseSelect.value = typeof d.snapPose === 'string' && [...snapPoseSelect.options].some(o => o.value === d.snapPose) ? d.snapPose : '';
+          }
+          const idleThrottleSwitch = el('input', 'l2d-switch');
+          idleThrottleSwitch.type = 'checkbox';
+          idleThrottleSwitch.setAttribute('role', 'switch');
+          idleThrottleSwitch.checked = d.idleThrottle === true;
+          const randomModeSelect = el('select', 'l2d-input');
+          for (const [rv, rlbl] of [
+            ['off', t('关闭', 'Off')],
+            ['expressions', t('随机表情', 'Random expressions')],
+            ['motions', t('随机动作', 'Random motions')],
+            ['both', t('随机表情或动作', 'Expressions & motions')],
+          ]) {
+            const o = el('option', '', rlbl);
+            o.value = rv;
+            randomModeSelect.append(o);
+          }
+          randomModeSelect.value = d.randomBehavior?.mode || 'off';
+          const randomSecInput = el('input', 'l2d-input l2d-num-short');
+          randomSecInput.type = 'number'; randomSecInput.min = '5'; randomSecInput.max = '600';
+          randomSecInput.value = String(d.randomBehavior?.intervalSec ?? 30);
+          randomSecInput.disabled = randomModeSelect.value === 'off';
+          randomModeSelect.onchange = () => { randomSecInput.disabled = randomModeSelect.value === 'off'; };
+
+          let deferredIdleRuntimeSection = null;
+          const syncSnapDisabled = () => {
+            snapSwitch.disabled = placement === 'pin';
+            const anySnap = (!snapSwitch.disabled && snapSwitch.checked) || sideSnapSwitch.checked;
+            snapPoseSelect.disabled = !anySnap;
+          };
+          snapSwitch.addEventListener('change', syncSnapDisabled);
+          sideSnapSwitch.addEventListener('change', syncSnapDisabled);
+          if (placement) {
+            const placementSection = el('section', 'l2d-profile-section l2d-profile-placement');
+            const pField = el('fieldset', 'l2d-effect-sizes l2d-placement-mode');
+            const pChoices = el('div', 'l2d-effect-size-choices');
+            const pHelp = el('p', 'l2d-hint');
+            pHelp.id = 'l2d-placement-help';
+            pField.setAttribute('aria-describedby', pHelp.id);
+            for (const [value, label, detail] of [
+              ['floor', t('默认底边', 'Screen bottom'), t('站在屏幕底边活动，空白处松手落回底边。', 'Stands along the bottom of the screen.')],
+              ['free', t('自由落点', 'Free ground'), t('在桌面空白处松手即留在该高度，溜达时可全屏活动。', 'Stands at whatever screen height you set it down.')],
+              ['pin', t('定点挂件', 'Pinned spot'), t('拖到任意位置松手即原地定住，不回弹也不自动溜达。', 'Stays pinned wherever dropped without bouncing or roaming.')],
+            ]) {
+              const option = el('label', 'l2d-effect-size-choice');
+              const radio = el('input', 'l2d-effect-radio');
+              radio.type = 'radio';
+              radio.name = 'l2d-placement-mode';
+              radio.value = value;
+              radio.checked = placement === value;
+              if (radio.checked) pHelp.textContent = detail;
+              radio.onchange = () => {
+                if (radio.checked) {
+                  placement = value;
+                  pHelp.textContent = detail;
+                  syncSnapDisabled();
+                }
+              };
+              option.append(radio, el('span', '', label));
+              pChoices.append(option);
+            }
+            pField.append(el('legend', '', t('桌面落点模式', 'Desktop placement')), pChoices, pHelp);
+
+            const snapField = el('div', 'l2d-field l2d-window-snap-field');
+            const snapLabel = el('label', 'l2d-label-row');
+            snapLabel.append(el('span', 'l2d-label', t('窗口顶沿贴靠（允许爬窗）', 'Snap to window top edges')), snapSwitch);
+            const sideLabel = el('label', 'l2d-label-row');
+            sideLabel.append(el('span', 'l2d-label', t('屏幕左右侧边贴靠', 'Snap to left/right screen sides')), sideSnapSwitch);
+            const poseField = el('div', 'l2d-field l2d-snap-pose-inline');
+            poseField.append(el('label', 'l2d-label', t('贴靠停驻姿态（可选）', 'Optional docked pose')), snapPoseSelect);
+            const snapHint = el('p', 'l2d-hint', t(
+              '可自由多选贴靠边缘，也可与「自由落点」同时开启。仅开启窗口顶沿时才声明窗口坐标权限。',
+              'Choose which edges attract the figure when dropped nearby. Combines cleanly with Free ground.',
+            ));
+            syncSnapDisabled();
+
+            const idleSec = el('section', 'l2d-profile-section');
+            idleSec.append(el('h4', 'l2d-profile-heading', t('待机与省电', 'Idle & power saving')));
+            const idleSwitches = el('div', 'l2d-profile-switches');
+            const throttleField = el('div', 'l2d-field');
+            const throttleRow = el('label', 'l2d-label-row');
+            throttleRow.append(el('span', 'l2d-label', t('空闲低功耗自动降帧', 'Low-power idle FPS throttling')), idleThrottleSwitch);
+            throttleField.append(throttleRow, el('p', 'l2d-hint', t('静置超过 45 秒自动降至 15 FPS，交互首帧立即恢复 60 FPS。', 'Drops to 15 FPS after 45s quiet and wakes immediately on interaction.')));
+
+            const randField = el('div', 'l2d-field');
+            randField.append(el('label', 'l2d-label', t('定时随机闲置行为', 'Timed random idle behavior')));
+            const randCtrl = el('div', 'l2d-inline-controls');
+            randCtrl.append(randomModeSelect, randomSecInput, el('span', 'l2d-hint', t('秒/次', 'sec')));
+            randField.append(randCtrl);
+            idleSwitches.append(throttleField, randField);
+            idleSec.append(idleSwitches);
+            deferredIdleRuntimeSection = idleSec;
+
+            snapField.append(snapLabel, sideLabel, poseField, snapHint);
+            placementSection.append(pField, snapField);
+            motionPane.appendChild(placementSection);
+          }
 
           let clickReaction = d.clickReaction;
           if (clickReaction) {
@@ -1570,20 +1765,26 @@ export default {
             gazeValue = () => normalizeGazeConfig({ enabled: follow.checked, speed: Number(speed.value) });
           }
 
-          const initialEdit = () => JSON.stringify([fields.name.value, fields.about.value, gain.value, drag.value, breath.checked, scaleBreath.checked, flip.checked, clickReaction, style.value, framing?.value(), gazeValue?.()]);
+          const currentRandomVal = () => ({ mode: randomModeSelect.value, intervalSec: Math.min(600, Math.max(5, Math.round(Number(randomSecInput.value) || 30))) });
+          const initialEdit = () => JSON.stringify([fields.name.value, fields.about.value, gain.value, drag.value, breath.checked, scaleBreath.checked, flip.checked, shadowSwitch.checked, placement, snapSwitch.checked, sideSnapSwitch.checked, snapPoseSelect.value, idleThrottleSwitch.checked, currentRandomVal(), clickReaction, style.value, framing?.value(), gazeValue?.()]);
           const initialValues = initialEdit();
           const initialGaze = gazeValue?.();
           const initialName = fields.name.value;
           const initialAbout = fields.about.value;
           const initialGain = gain.value, initialDrag = drag.value;
           const initialBreath = breath.checked, initialScaleBreath = scaleBreath.checked;
-          const initialFlip = flip.checked, initialStyle = style.value;
+          const initialFlip = flip.checked, initialShadow = shadowSwitch.checked, initialSnap = snapSwitch.checked, initialSideSnap = sideSnapSwitch.checked;
+          const initialSnapPose = snapPoseSelect.value, initialIdleThrottle = idleThrottleSwitch.checked, initialRandomStr = JSON.stringify(currentRandomVal()), initialStyle = style.value;
           editDirty = () => initialEdit() !== initialValues;
 
           const hint = el('div', 'l2d-hint', t(
             '保存到模型包。重新安装后，若桌面正在穿戴这只形象，先换另一只再换回来。',
             'Save to the pack and reinstall. If already worn, switch to another figure and back.',
           ));
+          if (deferredIdleRuntimeSection) {
+            if (appearancePane.childElementCount) appearancePane.append(deferredIdleRuntimeSection);
+            else motionPane.append(deferredIdleRuntimeSection);
+          }
           const sections = [[t('资料', 'Details'), info]];
           if (motionPane.childElementCount) sections.push([t('动作与交互', 'Motion & interaction'), motionPane]);
           if (appearancePane.childElementCount) sections.push([t('立绘', 'Figure behavior'), appearancePane]);
@@ -1648,10 +1849,15 @@ export default {
           card.appendChild(actions);
 
           cancel.addEventListener('click', closeEdit);
+          modal.addEventListener('cancel', (e) => {
+            if (state.busy) e.preventDefault();
+          });
           modal.addEventListener('click', (e) => {
-            if (e.target !== modal) return;
+            if (state.busy || e.target !== modal) return;
             const bounds = modal.getBoundingClientRect();
-            if (e.clientX < bounds.left || e.clientX > bounds.right || e.clientY < bounds.top || e.clientY > bounds.bottom) closeEdit();
+            if (bounds.width > 0 && bounds.height > 0 && (
+              e.clientX < bounds.left || e.clientX > bounds.right || e.clientY < bounds.top || e.clientY > bounds.bottom
+            )) closeEdit();
           });
 
           save.addEventListener('click', async () => {
@@ -1675,7 +1881,14 @@ export default {
                 ...(typeof d.idleBreath === 'boolean' && breath.checked !== initialBreath ? {idleBreath:breath.checked} : {}),
                 ...(typeof d.breathingScale === 'boolean' && scaleBreath.checked !== initialScaleBreath ? {breathingScale:scaleBreath.checked} : {}),
                 ...(clickReaction !== d.clickReaction ? {clickReaction} : {}),
+                ...(placement && placement !== d.placement ? {placement} : {}),
+                ...(placement && (snapSwitch.checked !== initialSnap || sideSnapSwitch.checked !== initialSideSnap)
+                  ? { windowSnap: snapSwitch.checked, snapEdges: { windowTop: snapSwitch.checked, screenSides: sideSnapSwitch.checked } } : {}),
+                ...(placement && snapPoseSelect.value !== initialSnapPose ? { snapPose: snapPoseSelect.value } : {}),
+                ...(placement && idleThrottleSwitch.checked !== initialIdleThrottle ? { idleThrottle: idleThrottleSwitch.checked } : {}),
+                ...(placement && JSON.stringify(currentRandomVal()) !== initialRandomStr ? { randomBehavior: currentRandomVal() } : {}),
                 ...(typeof d.allowFlip === 'boolean' && flip.checked !== initialFlip ? {allowFlip:flip.checked} : {}),
+                ...(typeof d.groundShadow === 'boolean' && shadowSwitch.checked !== initialShadow ? {groundShadow:shadowSwitch.checked} : {}),
                 ...(d.tunable !== false && style.value !== initialStyle ? {style:style.value} : {}),
                 ...(framing?.changed() ? {crop:framing.value()} : {}),
                 ...(updatedGaze && (updatedGaze.enabled !== initialGaze.enabled || updatedGaze.speed !== initialGaze.speed)

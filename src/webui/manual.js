@@ -1,3 +1,8 @@
+const manualPartId = typeof normalizePartId === 'function' ? normalizePartId : (raw, idx = 0) => {
+  const c = String(raw ?? '').trim().replace(/[^a-zA-Z0-9_-]+/g, '_').replace(/^[^a-zA-Z]+/, '');
+  return (c ? c[0].toLowerCase() + c.slice(1) : 'part_' + (idx + 1)).slice(0, 32);
+};
+const manualTouchParts = typeof normalizeTouchParts === 'function' ? normalizeTouchParts : list => Array.isArray(list) ? list : [];
 const figurePreviewChoices = t => [['1024','1024 px'],['2048','2048 px'],['unlimited',t('无上限','Unlimited')]];
 
 function openFigureDialog(parent, title, body, { closeLabel, variant = '', onClose, returnFocus, locked = () => false } = {}) {
@@ -174,6 +179,10 @@ async function openBindingEditor(ctx,method,args,onSaved,onClosed) {
   let connected=true;
   let disabledWords = new Set(), clickPool = new Set();
   let grabReaction = {mode:'native',pool:[]};
+  let touchParts = [];
+  let presets = [];
+  let presetNameDraft = '';
+  let activePickMode = '';
   let interactionType = 'click', interactionWord = null;
   let combinationError='',pendingCombination=null,auditionNativeOnly=false;
   let page='actions',groups=[],picks={},groupId=null,optionId='default',optionNameDraft=null,closeGroupDialog;
@@ -234,12 +243,15 @@ async function openBindingEditor(ctx,method,args,onSaved,onClosed) {
     paintSaveProgress();
     skipImages.hidden=!saving;skipImages.disabled=skippingImages;
     const interaction = page==='interaction';
+    const activePart = interaction && interactionType.startsWith('part:') ? touchParts.find(p => 'part:' + p.id === interactionType) : null;
     const fixed = interactionType==='grab' && grabReaction.mode==='fixed';
-    restoreAll.hidden=interaction && (interactionType==='click' ? !clickPool.size
+    restoreAll.hidden=interaction && (activePart ? !activePart.pool.length
+      : interactionType==='click' ? !clickPool.size
       : grabReaction.mode==='native' || (fixed ? !grabReaction.word : !grabReaction.pool.length));
     restoreAll.disabled=!canEdit()||(page==='actions'?!bindings.length:page==='wardrobe'&&!groups.length);
     restoreAll.textContent=interaction ? (fixed?t('清除指定表情','Clear expression'):t('清空播放池','Clear pool'))
       : page==='actions'?t('全部恢复通用','Reset all to generic'):t('恢复默认外观','Default appearance');
+    if(!interaction && activePickMode){activePickMode='';studio?.setPickTool?.(null);studio?.highlightPart?.(null);}
     tabs.hidden=interaction;
     search.placeholder=interaction?t('搜索可播词条','Search playable words'):t('搜索原生资源','Search native resources');
     search.setAttribute('aria-label',search.placeholder);
@@ -268,6 +280,15 @@ async function openBindingEditor(ctx,method,args,onSaved,onClosed) {
       return forGrab && item?.kind==='motion' ? false : Boolean(item) || generic.has(w);
     });
   }
+  function activeSavedTouchParts(playableSet){
+    return manualTouchParts(touchParts.filter(p => p.kind !== 'hitArea' || p.nameZh.trim() || (p.nameEn||'').trim() || p.reportToCoo || p.pool?.length).map(p => ({
+      ...p,
+      nameZh: (p.nameZh || '').trim(),
+      ...(p.nameEn?.trim() ? { nameEn: p.nameEn.trim() } : {}),
+      reportToCoo: Boolean(p.reportToCoo && ((p.nameZh || '').trim() || (p.nameEn || '').trim())),
+      pool: (p.pool || []).filter(w => !playableSet || playableSet.has(w)).sort(),
+    })), playableSet);
+  }
   const changed=()=>{
     const disabled=[...disabledWords].sort();
     const playable = new Set(playableWords()), expressions = new Set(playableWords(true));
@@ -275,13 +296,37 @@ async function openBindingEditor(ctx,method,args,onSaved,onClosed) {
     grabReaction={mode:grabReaction.mode,
       ...(expressions.has(grabReaction.word)?{word:grabReaction.word}:{}),
       pool:grabReaction.pool.filter(w=>expressions.has(w)).sort()};
+    for (const p of touchParts) p.pool = (p.pool || []).filter(w => playable.has(w));
+    const activeGroups = groups.filter(g => g.options?.length > 0);
+    presets = presets.map(pr => ({
+      ...pr,
+      pick: Object.fromEntries(activeGroups.map(g => [
+        g.id,
+        pr.pick?.[g.id] === 'default' || g.options.some(o => o.id === pr.pick?.[g.id]) ? (pr.pick?.[g.id] || 'default') : 'default',
+      ])),
+    }));
+    const baselinePresets = (data.presets || []).map(pr => ({
+      ...pr,
+      pick: Object.fromEntries((data.wardrobe || []).filter(g => g.options?.length > 0).map(g => [
+        g.id,
+        pr.pick?.[g.id] === 'default' || g.options.some(o => o.id === pr.pick?.[g.id]) ? (pr.pick?.[g.id] || 'default') : 'default',
+      ])),
+    }));
+    const serializedParts = activeSavedTouchParts(playable);
+    const baselineParts = manualTouchParts((data.touchParts || []).map(p => ({ ...p, pool: [...(p.pool || [])].sort() })), playable);
     const pool=[...clickPool].sort();
     const savedGrab=data.grabReaction??{mode:'native',pool:[]};
     dirty=signature(bindings)!==signature(data.bindings||[])||JSON.stringify(groups)!==JSON.stringify(data.wardrobe||[])
       ||JSON.stringify(disabled)!==JSON.stringify([...(data.disabledWords||[])].sort())
       ||JSON.stringify(pool)!==JSON.stringify([...(data.clickPool||[])].sort())
-      ||JSON.stringify(grabReaction)!==JSON.stringify(savedGrab);
-    ctx.stageDraft?.(dirty?structuredClone({bindings,wardrobe:groups,disabledWords:disabled,clickPool:pool,grabReaction}):null);
+      ||JSON.stringify(grabReaction)!==JSON.stringify(savedGrab)
+      ||JSON.stringify(serializedParts)!==JSON.stringify(baselineParts)
+      ||JSON.stringify(presets)!==JSON.stringify(baselinePresets);
+    ctx.stageDraft?.(dirty?structuredClone({
+      bindings,wardrobe:groups,disabledWords:disabled,clickPool:pool,grabReaction,
+      ...(serializedParts.length||baselineParts.length?{touchParts:serializedParts}:{}),
+      ...(presets.length||baselinePresets.length?{presets}:{}),
+    }):null);
     syncControls();
   };
   const alive=()=>!closed&&!ctx.signal?.aborted;
@@ -439,7 +484,8 @@ async function openBindingEditor(ctx,method,args,onSaved,onClosed) {
     }
     right.append(grabModes);
   }
-  right.append(search,tabs,list,binding);
+  const partConfigBox=el('div','figure-part-config');partConfigBox.hidden=true;
+  right.append(partConfigBox,search,tabs,list,binding);
   const paintTargets=(scroll=left.scrollTop)=>{
     const focus=left.contains(doc.activeElement)?doc.activeElement:null;
     const focusKey=page==='wardrobe'?'wardrobeFocus':'targetWord';
@@ -462,6 +508,7 @@ async function openBindingEditor(ctx,method,args,onSaved,onClosed) {
         button.append(el('span','figure-target-name',title),el('small','figure-target-state',status));
         button.onclick=()=>{
           if(!canEdit())return;
+          activePickMode='';studio?.setPickTool?.(null);studio?.highlightPart?.(null);
           showEditorPane('resources');
           if(interactionType===type)return;
           interactionType=type;interactionWord=null;search.value='';
@@ -469,6 +516,125 @@ async function openBindingEditor(ctx,method,args,onSaved,onClosed) {
         };
         left.append(button);
       }
+      const partHead=el('div','figure-parts-head');
+      partHead.append(el('h3',null,t('触摸部位','Touch parts')));
+      const partActions=el('div','figure-parts-actions');
+      const finishActivePick=()=>{
+        activePickMode='';
+        studio?.setPickTool?.(null);
+        paintTargets();paintResources();
+      };
+      const startMeshPick=(appendToPart=null)=>{
+        if(!canEdit()||!studio)return;
+        let currentTargetPart = appendToPart;
+        activePickMode = currentTargetPart ? 'append-mesh' : 'new-mesh';
+        ctx.ui?.toast?.(t('在角色身上悬停查看网格，点击可连续多选/取消多块网格，完成后点「完成点选」','Hover over the figure to inspect meshes; click to toggle multiple meshes, then click Done.'), 'ok');
+        studio.setPickTool({
+          mode:'mesh',
+          onPicked(picked){
+            if(!picked?.drawableId){ctx.ui?.toast?.(t('未点中可见网格，请点在角色立绘上重试','No visible mesh at that point.'),'bad');return;}
+            if(currentTargetPart && currentTargetPart.kind==='mesh'){
+              const exists = currentTargetPart.drawables.includes(picked.drawableId);
+              if (exists && currentTargetPart.drawables.length > 1) {
+                currentTargetPart.drawables = currentTargetPart.drawables.filter(d => d !== picked.drawableId);
+              } else if (!exists && currentTargetPart.drawables.length < 24) {
+                currentTargetPart.drawables.push(picked.drawableId);
+              }
+              if(picked.box)currentTargetPart.box=picked.box;
+              studio.highlightPart(currentTargetPart);
+              changed();paintTargets();paintResources();
+              return;
+            }
+            let baseId=manualPartId('mesh_'+picked.drawableId, touchParts.length);
+            const existingIds=new Set(touchParts.map(p=>p.id));
+            let suffix=2;while(existingIds.has(baseId)){baseId=manualPartId('mesh_'+suffix++,touchParts.length);}
+            const created={id:baseId,kind:'mesh',drawables:[picked.drawableId],...(picked.box?{box:picked.box}:{}),rawName:picked.drawableId,nameZh:'',nameEn:'',reportToCoo:false,pool:[]};
+            touchParts.push(created);
+            currentTargetPart = created;
+            activePickMode = 'append-mesh';
+            interactionType='part:'+created.id;interactionWord=null;
+            studio.highlightPart(created);
+            changed();paintTargets();paintResources(0);
+          },
+        });
+        paintTargets();paintResources();
+      };
+      const startBoxDraw=(replacePart=null)=>{
+        if(!canEdit())return;
+        if(!studio){
+          let baseId=manualPartId('area_'+(touchParts.length+1),touchParts.length);
+          const existingIds=new Set(touchParts.map(p=>p.id));
+          let suffix=2;while(existingIds.has(baseId)){baseId=manualPartId('area_'+suffix++,touchParts.length);}
+          const created={id:baseId,kind:'box',box:[84,32,172,112],nameZh:'',nameEn:'',reportToCoo:false,pool:[]};
+          touchParts.push(created);interactionType='part:'+created.id;changed();paintTargets();paintResources(0);return;
+        }
+        activePickMode=replacePart?'replace-box':'new-box';
+        ctx.ui?.toast?.(t('请在中央预览画面按住鼠标拖出部位框选范围','Drag a rectangle over the desired body part on the preview'), 'ok');
+        studio.setPickTool({
+          mode:'box',
+          onBox(box){
+            activePickMode='';studio.setPickTool(null);
+            const norm=[Math.min(box[0],box[2]),Math.min(box[1],box[3]),Math.max(box[0],box[2]),Math.max(box[1],box[3])].map(n=>Math.round(n*10)/10);
+            if(norm[2]-norm[0]<4||norm[3]-norm[1]<4){ctx.ui?.toast?.(t('框选范围太小，请重新拖框','Selection too small. Drag a larger box.'),'bad');paintResources();return;}
+            if(replacePart && replacePart.kind==='box'){
+              replacePart.box=norm;studio.highlightPart(replacePart);changed();paintTargets();paintResources();return;
+            }
+            let baseId=manualPartId('box_'+(touchParts.length+1),touchParts.length);
+            const existingIds=new Set(touchParts.map(p=>p.id));
+            let suffix=2;while(existingIds.has(baseId)){baseId=manualPartId('box_'+suffix++,touchParts.length);}
+            const created={id:baseId,kind:'box',box:norm,nameZh:'',nameEn:'',reportToCoo:false,pool:[]};
+            touchParts.push(created);interactionType='part:'+created.id;interactionWord=null;
+            studio.highlightPart(created);
+            changed();paintTargets();paintResources(0);
+            partConfigBox.querySelector('input[data-part-name-zh]')?.focus({preventScroll:true});
+          },
+        });
+        paintTargets();paintResources();
+      };
+      if(studio){
+        const isPickingMesh = activePickMode==='new-mesh' || activePickMode==='append-mesh';
+        const pickMeshBtn=el('button','l2d-btn sm'+(isPickingMesh?' primary selected':''),isPickingMesh?t('✓ 完成点选','✓ Done picking'):t('＋ 点选网格','＋ Pick mesh'));
+        pickMeshBtn.type='button';pickMeshBtn.dataset.partAdd='mesh';pickMeshBtn.disabled=!canEdit()||(!isPickingMesh&&touchParts.length>=32);
+        pickMeshBtn.onclick=()=>isPickingMesh?finishActivePick():startMeshPick(null);
+        const drawBoxBtn=el('button','l2d-btn sm'+(activePickMode==='new-box'?' selected':''),t('＋ 框选区域','＋ Draw box'));
+        drawBoxBtn.type='button';drawBoxBtn.dataset.partAdd='box';drawBoxBtn.disabled=!canEdit()||touchParts.length>=32;
+        drawBoxBtn.onclick=()=>activePickMode==='new-box'?(activePickMode='',studio.setPickTool(null),paintTargets(),paintResources()):startBoxDraw(null);
+        partActions.append(pickMeshBtn,drawBoxBtn);
+      }else{
+        const addBoxBtn=el('button','l2d-btn sm',t('＋ 新建部位','＋ New part'));
+        addBoxBtn.type='button';addBoxBtn.dataset.partAdd='box';addBoxBtn.disabled=!canEdit()||touchParts.length>=32;
+        addBoxBtn.onclick=()=>startBoxDraw(null);
+        partActions.append(addBoxBtn);
+      }
+      partHead.append(partActions);
+      left.append(partHead);
+      if(!touchParts.length){
+        left.append(el('p','l2d-bind-note figure-parts-empty',t('模型未自带热区，可点选角色网格或框选新建部位。','No preset HitAreas. Pick a mesh or draw a box on the preview to add parts.')));
+      }
+      for(const part of touchParts){
+        const targetKey='part:'+part.id;
+        const selected=interactionType===targetKey;
+        const displayTitle=part.nameZh?.trim()||part.nameEn?.trim()||(part.kind==='hitArea'?`${part.areaName}`:part.kind==='mesh'?`${part.rawName||part.drawables[0]}`:t('自定义框选','Custom area'));
+        const cooTag=part.reportToCoo&&(part.nameZh?.trim()||part.nameEn?.trim())?t('报 Coo','Reports to Coo'):'';
+        const poolTag=part.pool?.length?t(`${part.pool.length} 项`,`${part.pool.length} items`):'';
+        const status=[cooTag,poolTag].filter(Boolean).join(' · ')||t('未启用','Inactive');
+        const btn=el('button','l2d-bind-target'+(selected?' selected':''));
+        btn.type='button';
+        btn.dataset.targetWord=targetKey;
+        btn.setAttribute('aria-pressed',String(selected));
+        btn.append(el('span','figure-target-name',displayTitle),el('small','figure-target-state'+(cooTag?' is-bound':''),status));
+        btn.onclick=()=>{
+          if(!canEdit())return;
+          activePickMode='';studio?.setPickTool?.(null);
+          showEditorPane('resources');
+          interactionType=targetKey;interactionWord=null;search.value='';
+          studio?.highlightPart?.(part);
+          syncControls();paintTargets();paintResources(0);play();
+        };
+        left.append(btn);
+      }
+      left._startMeshPick=startMeshPick;
+      left._startBoxDraw=startBoxDraw;
     }
     else {
       for(const [key,title] of [['expressions',t('表情','Expressions')],['motions',t('动作','Motions')]]) {
@@ -529,6 +695,18 @@ async function openBindingEditor(ctx,method,args,onSaved,onClosed) {
     binding.classList.remove('has-motion-mode');
     if(page==='wardrobe'){paintWardrobeSelection();return;}
     if(page==='interaction'){
+      const activePart=interactionType.startsWith('part:')?touchParts.find(p=>'part:'+p.id===interactionType):null;
+      if(activePart){
+        const displayName=activePart.nameZh?.trim()||activePart.nameEn?.trim();
+        const cooNote=activePart.reportToCoo&&displayName
+          ? t(`点按此部位时，Coo 将收到「碰在${displayName}上」。`,`Tapping this part tells Coo it was touched on “${displayName}”.`)
+          : t('未开启向 Coo 报告，点按此部位仅触发本地反应池，不会把内部代号发给 Coo。','Reporting to Coo is off; tapping plays local reactions without sending raw IDs to Coo.');
+        binding.replaceChildren(
+          el('p','figure-interaction-summary',t(`部位反应池 · ${activePart.pool.length} 项`,`Part pool · ${activePart.pool.length} items`)),
+          el('p','l2d-bind-note',cooNote),
+        );
+        paintSummary();return;
+      }
       const grab=interactionType==='grab';
       const fixed=grab&&grabReaction.mode==='fixed';
       const count=grab?grabReaction.pool.length:clickPool.size;
@@ -538,7 +716,7 @@ async function openBindingEditor(ctx,method,args,onSaved,onClosed) {
       const detail=grab
         ? grabReaction.mode==='native'?t('拎起时沿用 Coo 原有表现。','Use the original Coo reaction when grabbed.')
           : t('拎起时选一次，松手后淡出。未选择时沿用原生反应。','Choose once per grab and fade out on release. Uses the original reaction when empty.')
-        : t('单击时随机播放一项。池为空时沿用形象的单击设置。','Play one random word per click. An empty pool uses the figure’s click setting.');
+        : t('未命中独立部位池时，单击随机播放一项；池为空时沿用形象单击设置。','Plays one random word when no per-part pool overrides it.');
       binding.replaceChildren(el('p','figure-interaction-summary',title),el('p','l2d-bind-note',detail));
       paintSummary();return;
     }
@@ -628,7 +806,132 @@ async function openBindingEditor(ctx,method,args,onSaved,onClosed) {
     }
     binding.append(caption,chips,warning,actions);paintSummary();
   };
+  function renderPartConfig(part){
+    partConfigBox.replaceChildren();
+    partConfigBox.hidden=!part;
+    if(!part)return;
+    const sourceText=part.kind==='hitArea'
+      ? t(`原画师热区标识：${part.areaName}`,`Model HitArea: ${part.areaName}`)
+      : part.kind==='mesh'
+      ? t(`已选模型网格（${part.drawables.length} 块）：${part.drawables.join('、')}`,`Selected meshes (${part.drawables.length}): ${part.drawables.join(', ')}`)
+      : t(`自定义框选坐标：[${part.box.join(', ')}]`,`Custom box: [${part.box.join(', ')}]`);
+    const topBar=el('div','figure-part-source-row');
+    const sourceTag=el('span','figure-part-source-tag',sourceText);
+    sourceTag.title=sourceText;
+    topBar.append(sourceTag);
+    const ops=el('div','figure-part-ops');
+    if(studio && part.kind==='mesh'){
+      const pickingThis = activePickMode === 'append-mesh';
+      const addMesh=el('button','l2d-btn sm'+(pickingThis?' primary':''),pickingThis?t('✓ 完成点选','✓ Done'):t('＋ 增减网格','＋ Toggle meshes'));
+      addMesh.type='button';addMesh.disabled=!canEdit();
+      addMesh.onclick=()=>pickingThis?(activePickMode='',studio.setPickTool(null),paintTargets(),paintResources()):left._startMeshPick?.(part);
+      ops.append(addMesh);
+    }
+    if(studio && part.kind==='box'){
+      const redraw=el('button','l2d-btn sm',t('重新框选','Redraw box'));
+      redraw.type='button';redraw.disabled=!canEdit();
+      redraw.onclick=()=>left._startBoxDraw?.(part);
+      ops.append(redraw);
+    }
+    const delBtn=el('button','l2d-btn sm danger',part.kind==='hitArea'?t('清空此项','Reset'):t('删除部位','Delete part'));
+    delBtn.type='button';delBtn.disabled=!canEdit();
+    delBtn.onclick=()=>{
+      if(!canEdit())return;
+      if(part.kind==='hitArea'){
+        part.nameZh='';part.nameEn='';part.reportToCoo=false;part.pool=[];
+      }else{
+        touchParts=touchParts.filter(p=>p.id!==part.id);
+        interactionType='click';
+        studio?.highlightPart?.(null);
+      }
+      changed();paintTargets();paintResources(0);
+    };
+    ops.append(delBtn);
+    topBar.append(ops);
+
+    const fieldsRow=el('div','figure-part-fields');
+    const zhLabel=el('label','figure-part-field');
+    zhLabel.append(el('span','',t('传给 Coo 的部位含义','Meaning sent to Coo')));
+    const zhInput=el('input','l2d-input');
+    zhInput.dataset.partNameZh='true';
+    zhInput.maxLength=40;
+    zhInput.placeholder=t('如：右耳、呆毛、脸颊（留空不报）','e.g. Right ear, Cheek');
+    zhInput.setAttribute('aria-label',t('传给 Coo 的部位含义','Meaning sent to Coo'));
+    zhInput.value=part.nameZh||'';
+    zhInput.disabled=!canEdit();
+    zhLabel.append(zhInput);
+
+    const enLabel=el('label','figure-part-field');
+    enLabel.append(el('span','',t('英文名称（选填）','English name (optional)')));
+    const enInput=el('input','l2d-input');
+    enInput.dataset.partNameEn='true';
+    enInput.maxLength=60;
+    enInput.placeholder='e.g. Right ear';
+    enInput.setAttribute('aria-label',t('部位英文名称','Part English name'));
+    enInput.value=part.nameEn||'';
+    enInput.disabled=!canEdit();
+    enLabel.append(enInput);
+    fieldsRow.append(zhLabel,enLabel);
+
+    const reportRow=el('label','l2d-label-row figure-part-report-row');
+    const reportToggle=el('input','l2d-switch');
+    reportToggle.type='checkbox';
+    reportToggle.setAttribute('role','switch');
+    reportToggle.dataset.partReport='true';
+    const syncReportState=()=>{
+      const hasName=Boolean(zhInput.value.trim()||enInput.value.trim());
+      reportToggle.disabled=!canEdit()||!hasName;
+      reportToggle.checked=hasName&&Boolean(part.reportToCoo);
+    };
+    syncReportState();
+    zhInput.oninput=()=>{
+      const hadName=Boolean((part.nameZh||'').trim()||(part.nameEn||'').trim());
+      part.nameZh=zhInput.value;
+      const nowHasName=Boolean(zhInput.value.trim()||enInput.value.trim());
+      if(!hadName&&nowHasName)part.reportToCoo=true;
+      if(!nowHasName)part.reportToCoo=false;
+      syncReportState();changed();paintTargets();paintSelection();
+    };
+    enInput.oninput=()=>{
+      const hadName=Boolean((part.nameZh||'').trim()||(part.nameEn||'').trim());
+      part.nameEn=enInput.value;
+      const nowHasName=Boolean(zhInput.value.trim()||enInput.value.trim());
+      if(!hadName&&nowHasName)part.reportToCoo=true;
+      if(!nowHasName)part.reportToCoo=false;
+      syncReportState();changed();paintTargets();paintSelection();
+    };
+    reportToggle.onchange=()=>{
+      part.reportToCoo=reportToggle.checked&&Boolean(zhInput.value.trim()||enInput.value.trim());
+      changed();paintTargets();paintSelection();
+    };
+    reportRow.append(el('span','l2d-label',t('向 Coo 报告此部位（触发「碰在…上」）','Report this part to Coo on touch')),reportToggle);
+    let meshChipsRow = null;
+    if (part.kind === 'mesh' && Array.isArray(part.drawables) && part.drawables.length > 0) {
+      meshChipsRow = el('div', 'figure-mesh-chips');
+      for (const dId of part.drawables) {
+        const chip = el('span', 'figure-mesh-chip');
+        chip.append(el('span', '', dId));
+        if (part.drawables.length > 1) {
+          const rm = el('button', 'figure-mesh-chip-rm', '×');
+          rm.type = 'button';
+          rm.title = t('移除此网格', 'Remove mesh');
+          rm.disabled = !canEdit();
+          rm.onclick = () => {
+            part.drawables = part.drawables.filter(x => x !== dId);
+            studio?.highlightPart?.(part);
+            changed();paintTargets();paintResources();
+          };
+          chip.append(rm);
+        }
+        meshChipsRow.append(chip);
+      }
+    }
+    if (meshChipsRow) partConfigBox.append(topBar, meshChipsRow, fieldsRow, reportRow);
+    else partConfigBox.append(topBar, fieldsRow, reportRow);
+  }
   function paintInteractionResources(scroll){
+    const activePart=interactionType.startsWith('part:')?touchParts.find(p=>'part:'+p.id===interactionType):null;
+    renderPartConfig(activePart);
     const grab=interactionType==='grab';
     const fixed=grab&&grabReaction.mode==='fixed';
     const available=!grab||grabReaction.mode!=='native';
@@ -636,7 +939,9 @@ async function openBindingEditor(ctx,method,args,onSaved,onClosed) {
     const words=available?playableWords(grab).filter(w=>label(w).toLocaleLowerCase().includes(q)||w.includes(q)):[];
     grabModes.hidden=!grab;
     for(const button of grabModes.children)button.setAttribute('aria-pressed',String(button.dataset.grabMode===grabReaction.mode));
-    resourceTitle.textContent=grab?t('拎起反应','Grab reaction'):t('单击播放池','Click pool');
+    resourceTitle.textContent=activePart
+      ? t('部位设置与单击反应','Part meaning & click pool')
+      : grab?t('拎起反应','Grab reaction'):t('单击播放池','Click pool');
     resourceTitle.title=resourceTitle.textContent;
     resourceCount.textContent=available?t(words.length+' 项',words.length+' items'):'';
     search.hidden=!available;
@@ -645,7 +950,7 @@ async function openBindingEditor(ctx,method,args,onSaved,onClosed) {
       const current=bindings.find(b=>b.word===w);
       const item=data.resources.find(r=>r.id===current?.resource);
       const audition=interactionWord===w;
-      const selected=grab?(fixed?grabReaction.word===w:grabReaction.pool.includes(w)):clickPool.has(w);
+      const selected=activePart?activePart.pool.includes(w):grab?(fixed?grabReaction.word===w:grabReaction.pool.includes(w)):clickPool.has(w);
       const meta=item?.kind==='motion'?t('已绑动作','Bound motion')
         : item&&current.overlays?.length?t((current.overlays.length+1)+' 项组合',(current.overlays.length+1)+' effects')
         : item?t('已绑表情','Bound expression')
@@ -673,7 +978,9 @@ async function openBindingEditor(ctx,method,args,onSaved,onClosed) {
       check.setAttribute('aria-label',(fixed?t('指定 ','Set '):t('加入播放池 ','Add to pool '))+label(w));
       check.onchange=()=>{
         if(!canEdit())return;
-        if(fixed)grabReaction.word=w;
+        if(activePart){
+          activePart.pool=check.checked?[...new Set([...activePart.pool,w])]:activePart.pool.filter(word=>word!==w);
+        } else if(fixed)grabReaction.word=w;
         else if(grab)grabReaction.pool=check.checked?[...grabReaction.pool,w]:grabReaction.pool.filter(word=>word!==w);
         else if(check.checked)clickPool.add(w);
         else clickPool.delete(w);
@@ -692,7 +999,7 @@ async function openBindingEditor(ctx,method,args,onSaved,onClosed) {
   const paintResources=(scroll=list.scrollTop)=>{
     list.replaceChildren();
     if(page==='interaction'){paintInteractionResources(scroll);return;}
-    grabModes.hidden=true;search.hidden=false;
+    partConfigBox.hidden=true;grabModes.hidden=true;search.hidden=false;
     list.setAttribute('aria-label',t('原生资源列表','Native resource list'));
     const q=search.value.trim().toLocaleLowerCase(),ids=currentIds();
     const saved = (data.bindings || []).find(item => item.word === word);
@@ -889,6 +1196,90 @@ async function openBindingEditor(ctx,method,args,onSaved,onClosed) {
     };
     options.append(add);
     left.append(options);
+
+    const activeGroups = groups.filter(g => g.options.length > 0);
+    const presetSec = el('section', 'l2d-wardrobe-presets');
+    presetSec.setAttribute('aria-label', t('套装预设', 'Outfit presets'));
+    presetSec.append(el('h3', 'l2d-wardrobe-heading', t('套装预设（一键换整套）', 'Outfit presets')));
+    if (!activeGroups.length) {
+      presetSec.append(el('p', 'l2d-bind-note', t('先为上方任意分组添加选项，即可将多栏装扮组合存为套装预设。', 'Add options to at least one group above to save multi-slot outfit presets.')));
+    } else {
+      for (const pr of presets) {
+        const matchesCurrent = activeGroups.every(g => (picks[g.id] || 'default') === (pr.pick?.[g.id] || 'default'));
+        const row = el('div', 'l2d-preset-row' + (matchesCurrent ? ' is-active' : ''));
+        const applyBtn = el('button', 'l2d-bind-target l2d-preset-apply' + (matchesCurrent ? ' selected' : ''));
+        applyBtn.type = 'button';
+        applyBtn.disabled = !canEdit();
+        applyBtn.dataset.presetId = pr.id;
+        applyBtn.append(
+          el('span', 'l2d-wardrobe-option-name', pr.nameZh || pr.nameEn || pr.id),
+          ...(matchesCurrent ? [el('small', 'l2d-wardrobe-preview-label', t('当前搭配', 'Active'))] : []),
+        );
+        applyBtn.onclick = () => {
+          if (!canEdit()) return;
+          for (const g of groups) {
+            picks[g.id] = g.options.some(o => o.id === pr.pick?.[g.id]) ? pr.pick[g.id] : 'default';
+          }
+          if (group) selectWardrobeOption(group, picks[group.id] || 'default');
+          refreshWardrobe();
+        };
+        const updateBtn = el('button', 'l2d-btn quiet sm l2d-preset-update', '↻');
+        updateBtn.type = 'button';
+        updateBtn.title = t('将当前预览搭配覆盖保存到此预设', 'Overwrite preset with current outfit');
+        updateBtn.disabled = !canEdit() || matchesCurrent;
+        updateBtn.onclick = () => {
+          if (!canEdit()) return;
+          pr.pick = Object.fromEntries(activeGroups.map(g => [g.id, picks[g.id] || 'default']));
+          changed();
+          refreshWardrobe();
+        };
+        const delPr = el('button', 'l2d-preset-del', '×');
+        delPr.type = 'button';
+        delPr.title = t('删除套装预设', 'Delete preset');
+        delPr.disabled = !canEdit();
+        delPr.onclick = () => {
+          if (!canEdit()) return;
+          presets = presets.filter(x => x.id !== pr.id);
+          changed();
+          refreshWardrobe();
+        };
+        row.append(applyBtn, updateBtn, delPr);
+        presetSec.append(row);
+      }
+      const addRow = el('div', 'l2d-preset-add-row');
+      const pInput = el('input', 'l2d-input');
+      pInput.maxLength = 36;
+      pInput.placeholder = t('套装名（如：常服）', 'Preset name');
+      pInput.setAttribute('aria-label', t('新套装预设名称', 'New preset name'));
+      pInput.value = presetNameDraft;
+      pInput.disabled = !canEdit() || presets.length >= 24;
+      const savePrBtn = el('button', 'l2d-btn sm primary', t('＋ 存预设', '＋ Save'));
+      savePrBtn.type = 'button';
+      savePrBtn.dataset.presetSave = 'true';
+      const syncSavePr = () => { savePrBtn.disabled = !canEdit() || !pInput.value.trim() || presets.length >= 24; };
+      syncSavePr();
+      pInput.oninput = () => { presetNameDraft = pInput.value; syncSavePr(); };
+      savePrBtn.onclick = () => {
+        const nm = pInput.value.trim();
+        if (!nm || !canEdit() || presets.length >= 24) return;
+        let pid = 'preset-' + (presets.length + 1);
+        const existing = new Set(presets.map(x => x.id));
+        let seq = 2;
+        while (existing.has(pid)) pid = `preset-${presets.length + seq++}`;
+        presets.push({
+          id: pid,
+          nameZh: nm,
+          nameEn: nm,
+          pick: Object.fromEntries(activeGroups.map(g => [g.id, picks[g.id] || 'default'])),
+        });
+        presetNameDraft = '';
+        changed();
+        refreshWardrobe();
+      };
+      addRow.append(pInput, savePrBtn);
+      presetSec.append(addRow);
+    }
+    left.append(presetSec);
   }
   function paintWardrobeSelection(){
     binding.replaceChildren();const g=groups.find(g=>g.id===groupId);paintSummary();
@@ -952,7 +1343,9 @@ async function openBindingEditor(ctx,method,args,onSaved,onClosed) {
     if(!canEdit()||discardPrompt)return;
     if(page==='wardrobe'){picks={};resource=null;optionId='default';optionNameDraft=null;refreshWardrobe();return;}
     if(page==='interaction'){
-      if(interactionType==='click')clickPool.clear();
+      const activePart=interactionType.startsWith('part:')?touchParts.find(p=>'part:'+p.id===interactionType):null;
+      if(activePart)activePart.pool=[];
+      else if(interactionType==='click')clickPool.clear();
       else if(grabReaction.mode==='fixed')delete grabReaction.word;
       else grabReaction.pool=[];
       changed();paintTargets();paintResources();return;
@@ -1027,7 +1420,16 @@ async function openBindingEditor(ctx,method,args,onSaved,onClosed) {
     if(gallery.getAttribute('aria-busy')==='true')retry.hidden=false;
     stopPreviewUpdates();saveSequence++;saving=true;saveStage=-1;syncControls();paintSelection();hint.textContent=t('保存并打包…','Saving & packing…');skipImages.focus();
     try{
-      const request=ctx.invoke('manualSave',[data.token,structuredClone(bindings),structuredClone(groups),[...disabledWords].sort(),[...clickPool].sort(),grabReaction]);
+      const playableSet=new Set(playableWords());
+      const partsPayload=activeSavedTouchParts(playableSet);
+      const hasPartsArg=partsPayload.length>0||(data.touchParts&&data.touchParts.length>0);
+      const hasPresetsArg=presets.length>0||(data.presets&&data.presets.length>0);
+      const saveArgs=[
+        data.token,structuredClone(bindings),structuredClone(groups),[...disabledWords].sort(),[...clickPool].sort(),grabReaction,
+        ...(hasPartsArg||hasPresetsArg?[partsPayload]:[]),
+        ...(hasPresetsArg?[structuredClone(presets)]:[]),
+      ];
+      const request=ctx.invoke('manualSave',saveArgs);
       void pollSaveProgress(saveSequence);
       const result=await request;dirty=false;release();
       const saved=t('绑定已保存，可从卡片安装','Bindings saved. Install from the pack card.');
@@ -1049,9 +1451,28 @@ async function openBindingEditor(ctx,method,args,onSaved,onClosed) {
     data.wardrobe=fixedWardrobeGroups(data.wardrobe||[]).map((g,i)=>({...g,...(i>=3?{custom:true}:{})}));
     bindings=structuredClone(data.draft?.bindings??data.bindings??[]);
     groups=structuredClone(data.draft?.wardrobe??data.wardrobe);
+    presets=structuredClone(data.draft?.presets??data.presets??[]);
     disabledWords=new Set(data.draft?.disabledWords??data.disabledWords??[]);
     clickPool=new Set(data.draft?.clickPool??data.clickPool??[]);
     grabReaction=structuredClone(data.draft?.grabReaction??data.grabReaction??{mode:'native',pool:[]});
+    const rawSavedParts=structuredClone(data.draft?.touchParts??data.touchParts??[]);
+    const savedByArea=new Map(rawSavedParts.filter(p=>p?.kind==='hitArea').map(p=>[p.areaName,p]));
+    const mergedParts=[];
+    for(const [idx,area] of (data.hitAreas||[]).entries()){
+      const existing=savedByArea.get(area.areaName);
+      if(existing){mergedParts.push({...existing,pool:[...(existing.pool||[])]});savedByArea.delete(area.areaName);}
+      else{
+        let pid=manualPartId(area.areaName,idx);
+        const used=new Set(mergedParts.map(p=>p.id));
+        let n=2;while(used.has(pid)){pid=manualPartId(area.areaName+'_'+n++,idx);}
+        mergedParts.push({id:pid,kind:'hitArea',areaName:area.areaName,rawName:area.areaName,nameZh:'',nameEn:'',reportToCoo:false,pool:[]});
+      }
+    }
+    for(const p of rawSavedParts){
+      if(p?.kind==='hitArea'&&!savedByArea.has(p.areaName))continue;
+      mergedParts.push({...p,pool:[...(p.pool||[])]});
+    }
+    touchParts=mergedParts;
     changed();heading.querySelector('.l2d-modal-sub').textContent=data.title;paintTargets();paintResources();
     if(data.truncated||data.warnings?.length)right.prepend(el('p','l2d-bind-empty',t('部分资源未能读取，列表可能不完整','Some resources could not be read; the list may be incomplete')));
     if(data.truncated)hint.textContent=t('资源扫描不完整，请核对模型内容','Resource scan is incomplete; check the model');

@@ -11,7 +11,7 @@ export function clipboardPaths(value: string): string[] {
                 const url = new URL(path);
                 if (url.hostname && url.hostname !== 'localhost')
                     continue;
-                path = fileURLToPath(url);
+                path = process.platform !== 'win32' && /^\/[a-z]:\//i.test(url.pathname) ? decodeURIComponent(url.pathname.slice(1)).replace(/\//g, '\\') : fileURLToPath(url);
             }
             catch {
                 continue;

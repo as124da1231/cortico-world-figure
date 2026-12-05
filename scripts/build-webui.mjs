@@ -23,6 +23,7 @@ for (const [extension, field] of [['js', 'webUiClient'], ['css', 'webUiStyle']])
     join(root, 'workbench', 'pack', 'backends', 'crop-config.js'),
     join(root, 'workbench', 'pack', 'backends', 'gaze-config.js'),
     join(root, 'workbench', 'pack', 'backends', 'native-combination.js'),
+    join(root, 'workbench', 'pack', 'backends', 'click-reaction.js'),
     join(source, 'manual.js'),
     join(source, 'voice.js'),
     join(source, 'performance.js'),
@@ -31,6 +32,7 @@ for (const [extension, field] of [['js', 'webUiClient'], ['css', 'webUiStyle']])
     join(source, 'workbench-import.js'),
     join(source, 'workbench-library.js'),
     join(source, 'workbench-popups.js'),
+    join(source, 'bongo-modal.js'),
   ].map(file => readFile(file, 'utf8')))).map(code => code.replace(/^export /gm, '')).join('\n') + '\n' : '';
   const version = extension === 'js' ? `const FIGURE_UI_VERSION = ${JSON.stringify(pkg.version)};\n` : '';
   const bytes = Buffer.from((version + shared + content).replace(/\r\n/g, '\n'));

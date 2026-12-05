@@ -18,8 +18,8 @@ import type {
   World, WorldHost, WorldWebUiDecl, ToolDef, WorldStreamSocket, RunPhase,
 } from 'cortico/core/types.ts';
 import type { ConfigGroup } from 'cortico/core/config-schema.ts';
-import { adaptationSummary, assertRegularTree, buildPack, dirSize, editPack, installPack, packDetail, refreshPackRuntime, scanModel, setPackAppearance, type ScanSummary } from './pipeline.ts';
-import { canonicalPath, containsPath, isInsideRoot, packId } from './paths.ts';
+import { adaptationSummary, assertRegularTree, buildPack, dirSize, editPack, installPack, packDetail, refreshInstalledFigurePacks, refreshPackRuntime, scanInstalledFigurePacks, scanModel, setPackAppearance, type ScanSummary } from './pipeline.ts';
+import { RESERVED_PACK_IDS, canonicalPath, containsPath, isInsideRoot, packId } from './paths.ts';
 import { parseFigureJson, readPackManifest } from './pack-manifest.ts';
 import { PackImporter, filesFromBundle, filesFromZip, thumbOf, type StageResult } from './import.ts';
 import { FIGURE_IMPORT } from './import-limits.mjs';
@@ -42,6 +42,7 @@ import { FigureVoice, type VoiceConfig } from './voice.ts';
 import { DesktopSelection, FIGURE_ID, type DesktopBodyLookup } from './desktop-body.ts';
 import { CORE_HOME, CORE_FILE, CORE_URLS, CORE_VERSION, LICENSE_FILES } from './core.ts';
 import { cubismRuntimeState, ensureCubismRuntime, restoreCubismFramework } from './cubism-runtime.ts';
+import { bongoDetail, saveBongoPack } from './bongo-manager.ts';
 
 const PACKAGE_DIR = fileURLToPath(new URL('..', import.meta.url));
 const WORKBENCH_DIR = join(PACKAGE_DIR, 'workbench');
@@ -191,7 +192,7 @@ export class Live2dWorld implements World {
     const desktopBody = (id?: Parameters<DesktopBodyLookup>[0]) => {
       if (this.desktopBody) return this.desktopBody(id);
       const body = this.selection.body(id);
-      if (body.id !== 'desktop-pet' || !body.figure || body.figure === 'coo' || body.figure === 'whale') return body;
+      if (body.id !== 'desktop-pet' || !body.figure || RESERVED_PACK_IDS.has(body.figure)) return body;
       return { ...body, dir: join(this.playbackFigures, packId(body.figure)) };
     };
     this.voice = new FigureVoice({
@@ -386,7 +387,7 @@ export class Live2dWorld implements World {
   }
 
   private async invoke(panel: string, method: string, args: unknown[]): Promise<unknown> {
-    const readOnly = ['state', 'list', 'license', 'core', 'detail', 'coverPreview', 'cropPreview', 'settings', 'assistState', 'manualPreview', 'manualClose', 'manualKeepAlive', 'manualSkipImages', 'manualSaveProgress', 'manualBrowserStatus', 'skipImportCover'].includes(method);
+    const readOnly = ['state', 'list', 'license', 'core', 'detail', 'bongoDetail', 'coverPreview', 'cropPreview', 'settings', 'assistState', 'manualPreview', 'manualClose', 'manualKeepAlive', 'manualSkipImages', 'manualSaveProgress', 'manualBrowserStatus', 'skipImportCover', 'installedRuntimeStatus'].includes(method);
     if (this.stopping) throw new Error('扩展正在停止');
     if (panel === 'settings' || panel === 'workbench') {
       if (method === 'performanceSync') {
@@ -507,11 +508,11 @@ export class Live2dWorld implements World {
       return { status: 'closed' };
     }
     if (method === 'manualSave') {
-      const [token, bindings, wardrobe, disabledWords, clickPool, grabReaction] = args;
+      const [token, bindings, wardrobe, disabledWords, clickPool, grabReaction, touchParts, presets] = args;
       if (typeof token !== 'string' || !token || !Array.isArray(bindings)
           || wardrobe != null && !Array.isArray(wardrobe)) throw Error('绑定保存参数无效');
       if (this.browserEditors.has(token)) throw Error('请在当前浏览器编辑页保存。');
-      return this.saveManual(token, bindings, wardrobe ?? undefined, disabledWords, clickPool, grabReaction);
+      return this.saveManual(token, bindings, wardrobe ?? undefined, disabledWords, clickPool, grabReaction, touchParts, presets);
     }
     if (method === 'assistState') return { ...automationMode(this.opts.getConfig()), plans: this.automation.pending(), submissions: this.automation.submissions() };
     if (method === 'importDesktopSource') return this.importDesktopSource(packId(args[0]));
@@ -745,16 +746,32 @@ export class Live2dWorld implements World {
       this.say(`读到 ${r.models.length + r.packs.length} 个模型 / 模型包`);
       return this.withImportSubmission(r);
     }
-    if (method === 'detail' || method === 'coverPreview' || method === 'cropPreview') {
+    if (method === 'detail' || method === 'bongoDetail' || method === 'coverPreview' || method === 'cropPreview') {
       const id = String(args[0] ?? '');
       const rec = (this.state.builds ?? []).find((b) => b.id === id);
       if (!rec || !existsSync(rec.packDir)) throw new Error('没有这份打包产物');
+      if (method === 'bongoDetail') return bongoDetail(rec.packDir);
       if (method === 'coverPreview') {
         const manifest = parseFigureJson(await readFile(join(rec.packDir, 'figure.json'), 'utf8'));
         return {image: await workbenchCover(rec.packDir, manifest.thumb)};
       }
       if (method === 'cropPreview') return this.previewCrop(rec);
       return packDetail(rec.packDir);
+    }
+    if (method === 'bongoSave') {
+      const id = String(args[0] ?? '');
+      const patch = args[1] ?? {};
+      if (!id || typeof patch !== 'object' || Array.isArray(patch)) throw Error('BongoCat 配置参数无效');
+      const rec = (this.state.builds ?? []).find((b) => b.id === id);
+      if (!rec || !existsSync(rec.packDir)) throw new Error('没有这份打包产物');
+      await refreshPackRuntime(RUNTIME_DIR, rec.packDir);
+      const detail = await saveBongoPack(rec.packDir, patch as never);
+      const manifest = parseFigureJson(await readFile(join(rec.packDir, 'figure.json'), 'utf8'));
+      rec.words = Array.isArray(manifest.vocab) ? manifest.vocab.length : 0;
+      rec.bytes = await dirSize(rec.packDir);
+      await this.save();
+      this.say(`保存 BongoCat 设置 · ${detail.nameZh}`);
+      return { ok: true, detail, builds: await this.listBuilds() };
     }
     if (method === 'edit') {
       const id = args[0], patch = args[1] ?? {};
@@ -769,6 +786,38 @@ export class Live2dWorld implements World {
       const on = Boolean(args[0]);
       this.opts.persist({ autoDelete: on });
       return { autoDelete: on };
+    }
+    if (method === 'installedRuntimeStatus') {
+      const figures = await resolveFigures(this.opts.getConfig(), this.opts.dataDir);
+      return scanInstalledFigurePacks(figures, RUNTIME_DIR);
+    }
+    if (method === 'refreshInstalledRuntimes') {
+      const ids = Array.isArray(args[0]) ? args[0].filter((v): v is string => typeof v === 'string') : undefined;
+      const figures = await this.installDirectory();
+      const resumeVoice = await this.voice.suspend();
+      try {
+        const res = await refreshInstalledFigurePacks(figures, RUNTIME_DIR, {
+          ids,
+          backupRoot: join(dirname(figures), 'figure-backups'),
+          keep: 2,
+          prepareExtra: async pending => {
+            const cachedSdk = await cubismRuntimeState(this.coreDir()).catch(() => null);
+            if (cachedSdk?.ok && existsSync(join(pending, 'sdk'))) {
+              for (const sdkFile of [CORE_FILE, 'framework.js', 'shaders.js']) {
+                const srcSdk = join(this.coreDir(), sdkFile);
+                if (existsSync(srcSdk)) await cp(srcSdk, join(pending, 'sdk', sdkFile));
+              }
+            }
+            if (existsSync(join(pending, LIBRARY))) {
+              await enablePackPerformance(pending, this.performance.mode() === 'direct');
+            }
+          },
+        });
+        if (res.updated.length) this.say(`已更新已装形象运行时 · ${res.updated.join('、')}`);
+        return { ...res, ...(await scanInstalledFigurePacks(figures, RUNTIME_DIR)) };
+      } finally {
+        resumeVoice();
+      }
     }
     if (method === 'remove') {
       const id = args[0];
@@ -826,7 +875,7 @@ export class Live2dWorld implements World {
     }
   }
 
-  private async doBuild(dir: string, opts: { remember?: boolean; native?: unknown; wardrobe?:any[]; disabledWords?:string[]; clickPool?:unknown; grabReaction?:unknown; modelFile?: string; fingerprint?: string; sourceFingerprint?: string; signal?: AbortSignal; skipImages?: AbortSignal; onSaveStage?: (stage: ManualSaveStage) => void } = {}) {
+  private async doBuild(dir: string, opts: { remember?: boolean; native?: unknown; wardrobe?:any[]; presets?:unknown; disabledWords?:string[]; clickPool?:unknown; grabReaction?:unknown; touchParts?:unknown; modelFile?: string; fingerprint?: string; sourceFingerprint?: string; signal?: AbortSignal; skipImages?: AbortSignal; onSaveStage?: (stage: ManualSaveStage) => void } = {}) {
     opts.signal?.throwIfAborted();
     this.guard(dir);
     this.requireNotice();
@@ -869,21 +918,32 @@ export class Live2dWorld implements World {
       const emotionEffectSize = normalizeEmotionEffectSize(this.opts.getConfig().emotionEffectSize);
       const themePalettes = normalizeFigureThemes(this.opts.getConfig().themePalettes);
       opts.onSaveStage?.('pack');
-      let packDir = await buildPack(WORKBENCH_DIR, source, this.workRoot(), { render, maxTexture, clean, emotionEffects, emotionEffectSize, themePalettes, corePath: core.file, native: opts.native, modelFile: opts.modelFile, signal: opts.signal });
+      let packDir = await buildPack(WORKBENCH_DIR, source, this.workRoot(), { render, maxTexture, clean, emotionEffects, emotionEffectSize, themePalettes, corePath: core.file, native: opts.native, touchParts: opts.touchParts as unknown[] | undefined, modelFile: opts.modelFile, signal: opts.signal });
       temporary.add(packDir);
       push(`初版包就绪 · ${Date.now() - t0} ms`);
 
-      this.steps.build = { phase: 'loading', hint: '量尺寸 / 拍封面…' };
-      t0 = Date.now();
-      const coverEnabled = this.opts.getConfig().cover !== false;
-      if (coverEnabled && !opts.skipImages?.aborted) opts.onSaveStage?.('images');
-      const shot = coverEnabled
-        ? await captureOptionalImages(signal => captureCover(packDir, WORKBENCH_DIR, 60000, [], signal), opts.signal, opts.skipImages)
-        : { ok: false, error: '设置里关闭了封面', fit: null };
-      opts.signal?.throwIfAborted();
-      const coverWarning = coverEnabled && !shot.ok ? `封面未生成：${shot.error || '未知原因'}` : undefined;
-      if (shot.ok) push(`封面 + 尺寸 · ${Date.now() - t0} ms`);
-      else push(`! ${coverWarning ?? shot.error}`);
+      const initialReport = await readFile(join(packDir, 'build.json'), 'utf8').then(parseFigureJson).catch(() => null);
+      const isDirectBongo = initialReport?.sourceFormat === 'bongocat';
+      const hasNativeCover = Boolean(initialReport?.hasNativeCover && existsSync(join(packDir, 'thumb', 'cover.png')));
+
+      let shot: CoverResult;
+      let coverWarning: string | undefined;
+      if (hasNativeCover) {
+        shot = { ok: true, fit: null };
+        push('已采用模型自带封面');
+      } else {
+        this.steps.build = { phase: 'loading', hint: '量尺寸 / 拍封面…' };
+        t0 = Date.now();
+        const coverEnabled = this.opts.getConfig().cover !== false;
+        if (coverEnabled && !opts.skipImages?.aborted) opts.onSaveStage?.('images');
+        shot = coverEnabled
+          ? await captureOptionalImages(signal => captureCover(packDir, WORKBENCH_DIR, 60000, [], signal), opts.signal, opts.skipImages)
+          : { ok: false, error: '设置里关闭了封面', fit: null };
+        opts.signal?.throwIfAborted();
+        coverWarning = coverEnabled && !shot.ok ? `封面未生成：${shot.error || '未知原因'}` : undefined;
+        if (shot.ok) push(`封面 + 尺寸 · ${Date.now() - t0} ms`);
+        else push(`! ${coverWarning ?? shot.error}`);
+      }
 
       // 量出了 fit 就带着它重建一次，把取景写进 profile
       let finalDir = packDir;
@@ -909,15 +969,18 @@ export class Live2dWorld implements World {
       }
 
       opts.signal?.throwIfAborted();
-      const found = await findModels(opts.modelFile ? join(dir,opts.modelFile) : dir);
-      const model = found.models.find((m:any)=>m.kind==='live2d');
-      const catalog=snapshotCatalog ?? (model ? await inspectNative(model, {signal:opts.signal}) : null);
-      if(catalog){
-        if(model) catalog.model=model;
-        const bindings=(opts.native as any)?.bindings||[];
-        await writeFile(join(finalDir,LIBRARY),JSON.stringify({version:1,catalog,bindings}));
-        if(opts.wardrobe)await writeNativePack(finalDir,catalog,bindings,false,opts.wardrobe,opts.disabledWords,opts.clickPool,opts.grabReaction);
-        await enablePackPerformance(finalDir);
+      let catalog = null;
+      if (!isDirectBongo) {
+        const found = await findModels(opts.modelFile ? join(dir,opts.modelFile) : dir);
+        const model = found.models.find((m:any)=>m.kind==='live2d');
+        catalog = snapshotCatalog ?? (model ? await inspectNative(model, {signal:opts.signal}) : null);
+        if(catalog){
+          if(model) catalog.model=model;
+          const bindings=(opts.native as any)?.bindings||[];
+          await writeFile(join(finalDir,LIBRARY),JSON.stringify({version:1,catalog,bindings}));
+          if(opts.wardrobe||opts.touchParts!==undefined||opts.presets!==undefined)await writeNativePack(finalDir,catalog,bindings,false,opts.wardrobe||[],opts.disabledWords,opts.clickPool,opts.grabReaction,opts.touchParts,opts.presets);
+          await enablePackPerformance(finalDir);
+        }
       }
       if (!opts.skipImages?.aborted && opts.wardrobe?.some(group => group.options.length)) opts.onSaveStage?.('images');
       const wardrobeWarning = opts.wardrobe ? await this.captureWardrobe(finalDir, opts.signal, opts.skipImages) : undefined;
@@ -1041,7 +1104,7 @@ export class Live2dWorld implements World {
       const rec=this.state.builds?.find(b=>b.id===String(args[0]));
       if(!rec?.manualAvailable)throw Error('请重新导入模型以编辑原生动作');
       const library=JSON.parse(await readFile(join(rec.packDir,LIBRARY),'utf8'));
-      return this.manual.open(rec.packDir,library.catalog,library.bindings||[],undefined,rec.id,requestedToken,library.wardrobe||[],this.opts.getConfig().previewSize,validateDisabledWords(library.disabledWords??[]),library.clickPool??[],library.grabReaction);
+      return this.manual.open(rec.packDir,library.catalog,library.bindings||[],undefined,rec.id,requestedToken,library.wardrobe||[],this.opts.getConfig().previewSize,validateDisabledWords(library.disabledWords??[]),library.clickPool??[],library.grabReaction,library.touchParts??[],library.wardrobePresets??[]);
     }
     const token=String(args[0]),dir=String(args[1]);
     const paths=await this.importer.preserveForAutomation(token,join(this.workRoot(),'automation-inputs'),this.retainedImportPaths());
@@ -1083,8 +1146,8 @@ export class Live2dWorld implements World {
           while (this.browserDrafts.size > 16) this.browserDrafts.delete(this.browserDrafts.keys().next().value!);
         },
         keepAlive: () => { this.manual.get(token); },
-        save: async (bindings, wardrobe, disabledWords, clickPool, grabReaction) => {
-          const result = await this.exclusive(() => this.saveManual(token, bindings, wardrobe, disabledWords, clickPool, grabReaction)) as {buildId?: string; warn?: string};
+        save: async (bindings, wardrobe, disabledWords, clickPool, grabReaction, touchParts, presets) => {
+          const result = await this.exclusive(() => this.saveManual(token, bindings, wardrobe, disabledWords, clickPool, grabReaction, touchParts, presets)) as {buildId?: string; warn?: string};
           return { buildId: result.buildId, warn: result.warn };
         },
         skipImages: () => this.invoke('workbench', 'manualSkipImages', [token]),
@@ -1115,7 +1178,7 @@ export class Live2dWorld implements World {
     return { stage: pending?.kind === 'manual' && pending.token === token ? pending.stage : null };
   }
 
-  private async saveManual(token:string,values:any[],groups?:any[],disabledWords?:unknown,clickPool?:unknown,grabReaction?:unknown) {
+  private async saveManual(token:string,values:any[],groups?:any[],disabledWords?:unknown,clickPool?:unknown,grabReaction?:unknown,touchParts?:unknown,presets?:unknown) {
     const receipt=this.manual.saved(token);if(receipt)return receipt;
     this.requireNotice();
     const session = this.manual.get(token);
@@ -1136,7 +1199,7 @@ export class Live2dWorld implements World {
       const current=await inspectNative(session.source);
       if(current.fingerprint!==session.catalog.fingerprint)throw Error('模型素材已变化，请重新打开编辑');
       const result=await this.doBuild(session.source.dir,{
-        remember:false,modelFile:session.source.file,native:nativeConfig(current,bindings),wardrobe,disabledWords:disabled,clickPool,grabReaction,
+        remember:false,modelFile:session.source.file,native:nativeConfig(current,bindings),wardrobe,presets,disabledWords:disabled,clickPool,grabReaction,touchParts,
         fingerprint:current.fingerprint,skipImages:controller.signal,onSaveStage:stage=>{pending.stage=stage;},
       });
       this.manual.complete(token,result);return result;
@@ -1148,7 +1211,7 @@ export class Live2dWorld implements World {
       await mkdir(parent,{recursive:true});await cp(session.pack,target,{recursive:true});
       await refreshPackRuntime(RUNTIME_DIR, target);
       await setPackAppearance(target);
-      await writeNativePack(target,session.catalog,bindings,false,wardrobe,disabled,clickPool,grabReaction);
+      await writeNativePack(target,session.catalog,bindings,false,wardrobe,disabled,clickPool,grabReaction,touchParts,presets);
       await enablePackPerformance(target);
       if (!controller.signal.aborted && wardrobe.some(group=>group.options.length)) pending.stage='images';
       const warn = await this.captureWardrobe(target, undefined, controller.signal);
@@ -1263,13 +1326,22 @@ export class Live2dWorld implements World {
       let nameEn = '';
       let adaptation;
       let kind: 'live2d' | 'bongocat' | undefined;
+      let bongoMode: string | undefined;
       try {
         const report = parseFigureJson(await readFile(join(b.packDir, 'build.json'), 'utf8'));
         kind = report.sourceFormat === 'bongocat' ? 'bongocat'
           : report.tool === 'cortico-live2d-pack' ? 'live2d' : undefined;
+        if (typeof report.bongoMode === 'string') bongoMode = report.bongoMode;
         adaptation = adaptationSummary(report);
       }
       catch { /* older or imported packs may not include a build report */ }
+      if (existsSync(join(b.packDir, 'bongo.json'))) {
+        kind = 'bongocat';
+        if (!bongoMode) {
+          const bj = await readFile(join(b.packDir, 'bongo.json'), 'utf8').then(parseFigureJson).catch(() => null);
+          if (typeof bj?.mode === 'string') bongoMode = bj.mode;
+        }
+      }
       try {
         const m = parseFigureJson(await readFile(join(b.packDir, 'figure.json'), 'utf8'));
         declaredThumb = m.thumb;
@@ -1282,6 +1354,7 @@ export class Live2dWorld implements World {
       out.push({
         id: b.id, packId, nameZh, nameEn, bytes: b.bytes, words: b.words, cover: b.cover, fit: b.fit, at: b.at,
         exists: true, thumb: await workbenchCover(b.packDir, declaredThumb) ?? '', kind,
+        ...(bongoMode ? { bongoMode } : {}),
         adaptation, manualAvailable: b.manualAvailable === true && existsSync(join(b.packDir,LIBRARY)),
       });
     }
@@ -1589,25 +1662,43 @@ async function enablePackPerformance(dir: string, immediate = false) {
 }
 
 async function prepareFigureRuntime(dir: string, cfg: Live2dSection, immediate: boolean, themePalettes?: string[]) {
-  // Match the current entry and the original Figure entry shipped before 1.4.5.
   const owned = await readFile(join(dir, 'build.json'), 'utf8').then(parseFigureJson).catch(() => null);
-  if (owned?.tool !== 'cortico-live2d-pack' || !existsSync(join(dir, 'backends', 'live2d.js'))) return;
+  const isBongo = owned?.sourceFormat === 'bongocat' || existsSync(join(dir, 'bongo.json'));
+  if (owned?.tool !== 'cortico-live2d-pack' || (!existsSync(join(dir, 'backends', 'live2d.js')) && !existsSync(join(dir, 'backends', 'bongo-runtime.js')))) return;
   const entry = await readFile(join(dir, 'figure.js')).catch(() => null);
   if (!entry) return;
-  const currentEntry = entry.equals(await readFile(join(RUNTIME_DIR, 'figure.js')));
-  const legacyEntry = createHash('sha256').update(entry.toString('utf8').replace(/\r\n/g, '\n')).digest('hex')
-    === 'db770ce7eedadb0fbdb7044169cdd3c4c84505d2183ddfaddbe4cab73461b109';
-  if (!currentEntry && !legacyEntry) return;
+  const currentHumanoid = entry.equals(await readFile(join(RUNTIME_DIR, 'figure.js')));
+  const currentBongo = entry.equals(await readFile(join(RUNTIME_DIR, 'figure-bongo.js')));
+  const entrySha = createHash('sha256').update(entry.toString('utf8').replace(/\r\n/g, '\n')).digest('hex');
+  const legacyEntry = entrySha === 'db770ce7eedadb0fbdb7044169cdd3c4c84505d2183ddfaddbe4cab73461b109'
+    || entrySha === '3a57f3d9c1fa33c10440de146d8ee1df7dd7c1316fca79084179213c3c13635d';
+  if (!currentHumanoid && !currentBongo && !legacyEntry) return;
   const voice = await readFile(join(dir, 'figure-voice.json'), 'utf8').then(parseFigureJson).catch(() => null);
-  const cropConfig = join('backends', 'crop-config.js');
-  const installedCrop = await readFile(join(dir, cropConfig)).catch(() => null);
   const voiceBackend = join('backends', 'voice-playback.js');
   const installedVoice = await readFile(join(dir, voiceBackend)).catch(() => null);
+  if (isBongo) {
+    const bongoRt = join('backends', 'bongo-runtime.js');
+    const bongoCfg = join('backends', 'bongo-config.js');
+    const installedBongoRt = await readFile(join(dir, bongoRt)).catch(() => null);
+    const installedBongoCfg = await readFile(join(dir, bongoCfg)).catch(() => null);
+    const installedCore = await readFile(join(dir, 'vendor', 'easy-live2d', 'core.js'), 'utf8').catch(() => '');
+    if (!currentBongo || voice?.version !== 3
+        || !installedCore.includes('getModel')
+        || !installedBongoRt?.equals(await readFile(join(RUNTIME_DIR, bongoRt)))
+        || !installedBongoCfg?.equals(await readFile(join(RUNTIME_DIR, bongoCfg)))
+        || !installedVoice?.equals(await readFile(join(RUNTIME_DIR, voiceBackend)))) {
+      await refreshPackRuntime(RUNTIME_DIR, dir);
+    }
+    await setPackAppearance(dir, undefined, undefined, themePalettes);
+    return;
+  }
+  const cropConfig = join('backends', 'crop-config.js');
+  const installedCrop = await readFile(join(dir, cropConfig)).catch(() => null);
   const bodyBackend = join('backends', 'live2d.js');
   const installedBody = await readFile(join(dir, bodyBackend)).catch(() => null);
   const wardrobeBackend = join('backends', 'wardrobe.js');
   const installedWardrobe = await readFile(join(dir, wardrobeBackend)).catch(() => null);
-  const formatBackend = join('backends', owned.sourceFormat === 'bongocat' ? 'bongo.js' : 'performance-playback.js');
+  const formatBackend = join('backends', 'performance-playback.js');
   const installedFormatBackend = await readFile(join(dir, formatBackend)).catch(() => null);
   if (voice?.version !== 3 || !installedFormatBackend?.equals(await readFile(join(RUNTIME_DIR, formatBackend)))
       || !existsSync(join(dir, 'vendor', 'soullink', 'chunk-OPVA6SRP.js'))
@@ -1615,6 +1706,7 @@ async function prepareFigureRuntime(dir: string, cfg: Live2dSection, immediate: 
       || !existsSync(join(dir, 'backends', 'gaze-config.js'))
       || !existsSync(join(dir, 'backends', 'click-reaction.js'))
       || !existsSync(join(dir, 'backends', 'figure-body.js'))
+      || !existsSync(join(dir, 'backends', 'pet-body.js'))
       || !installedVoice?.equals(await readFile(join(RUNTIME_DIR, voiceBackend)))
       || !installedCrop?.equals(await readFile(join(RUNTIME_DIR, cropConfig)))
       || !installedBody?.equals(await readFile(join(RUNTIME_DIR, bodyBackend)))
@@ -1622,7 +1714,6 @@ async function prepareFigureRuntime(dir: string, cfg: Live2dSection, immediate: 
     await refreshPackRuntime(RUNTIME_DIR, dir);
   }
   await setPackAppearance(dir, includedEffects(cfg), cfg.emotionEffectSize, themePalettes);
-  if (owned.sourceFormat === 'bongocat') return;
   if (existsSync(join(dir, LIBRARY))) {
     await enablePackPerformance(dir, immediate);
     return;

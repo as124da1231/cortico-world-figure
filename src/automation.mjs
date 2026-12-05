@@ -80,7 +80,7 @@ export class FigureAutomation{
  /** @returns {Promise<Awaited<ReturnType<typeof inspectNative>>>} */
  async catalog(id,signal){
   const model=this.models.get(id);if(!model)throw Error('模型记录已过期，请重新识别');
-  return model.kind==='pack'?{model,fingerprint:await packFingerprint(model.dir,signal),resources:[],warnings:[],missingRequiredAssets:[],truncated:false}:await inspectNative(model,{signal});
+  return model.kind==='pack'?{model,fingerprint:await packFingerprint(model.dir,signal),resources:[],hitAreas:[],warnings:[],missingRequiredAssets:[],truncated:false}:await inspectNative(model,{signal});
  }
  observation(c){
   let value=this.observations.get(c.model.id);

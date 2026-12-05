@@ -6,15 +6,40 @@ export function bongoBreathContribution(seconds) {
 }
 
 const keyAliases = {
-  Enter: ['return'], Backquote: ['backquote', 'grave'], Backslash: ['backslash'],
-  ControlLeft: ['control'], ControlRight: ['control'], ShiftLeft: ['shift'],
-  ShiftRight: ['shift'], AltLeft: ['alt'], AltRight: ['alt'],
-  MetaLeft: ['meta', 'super'], MetaRight: ['meta', 'super'],
+  Enter: ['return'],
+  Return: ['enter'],
+  Backspace: ['backspace'],
+  Backquote: ['backquote', 'grave'],
+  Backslash: ['backslash'],
+  Semicolon: ['semicolon'],
+  Period: ['dot', 'period'],
+  BracketLeft: ['leftbracket', 'bracketleft'],
+  BracketRight: ['rightbracket', 'bracketright'],
+  ArrowUp: ['uparrow', 'arrowup'],
+  ArrowDown: ['downarrow', 'arrowdown'],
+  ArrowLeft: ['leftarrow', 'arrowleft'],
+  ArrowRight: ['rightarrow', 'arrowright'],
+  ControlLeft: ['control', 'controlleft'],
+  ControlRight: ['control', 'controlright'],
+  ShiftLeft: ['shift', 'shiftleft'],
+  ShiftRight: ['shift', 'shiftright'],
+  AltLeft: ['alt', 'altleft'],
+  AltRight: ['altgr', 'alt', 'altright'],
+  MetaLeft: ['meta', 'super', 'metaleft'],
+  MetaRight: ['meta', 'super', 'metaright'],
+  Digit0: ['num0'], Digit1: ['num1'], Digit2: ['num2'], Digit3: ['num3'], Digit4: ['num4'],
+  Digit5: ['num5'], Digit6: ['num6'], Digit7: ['num7'], Digit8: ['num8'], Digit9: ['num9'],
+  Numpad0: ['kp0'], Numpad1: ['kp1'], Numpad2: ['kp2'], Numpad3: ['kp3'], Numpad4: ['kp4'],
+  Numpad5: ['kp5'], Numpad6: ['kp6'], Numpad7: ['kp7'], Numpad8: ['kp8'], Numpad9: ['kp9'],
+  NumpadMultiply: ['kpmultiply'], NumpadAdd: ['kpplus'], NumpadSubtract: ['kpminus'],
+  NumpadDecimal: ['kpdecimal'], NumpadDivide: ['kpdivide'],
 };
 
 export function keyArtwork(map, keys) {
+  if (!map || !Array.isArray(keys)) return null;
   for (let i = keys.length - 1; i >= 0; i--) {
-    const code = keys[i];
+    const code = String(keys[i] ?? '');
+    if (!code) continue;
     const names = [code.toLowerCase(), ...(Object.hasOwn(keyAliases, code) ? keyAliases[code] : [])];
     for (const name of names) if (Object.hasOwn(map, name)) return map[name];
   }

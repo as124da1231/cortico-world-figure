@@ -5,6 +5,7 @@ import { setTimeout as delay } from 'node:timers/promises';
 import type { OutputTap, ToolDef, WorldHost } from 'cortico/core/types.ts';
 import type { VoiceStarted } from './voice-system-player.ts';
 import { desktopControlFile, desktopEvents, desktopReply, FIGURE_ID, figureChange, type DesktopBody, type DesktopBodyId } from './desktop-body.ts';
+import { RESERVED_PACK_IDS } from './paths.ts';
 import { PlannerServices, plannerFetch, type PlannerConfig } from './planner-services.ts';
 import { runOriginalSpeech, speakingDirectives, type MotionInput, type MotionResult, type SpeakingBeat } from './soullink-speech.ts';
 import { SoullinkSpeakingMotionPlanner } from './vendor/soullink-speaking-planner.js';
@@ -231,7 +232,7 @@ export class FigurePerformance {
     try {
       const selection = await this.selection();
       if (selection.native) return { state: 'native-model', body: selection.body?.id, figure: selection.id };
-      if (!selection.id || selection.id === 'coo' || selection.id === 'whale') {
+      if (!selection.id || RESERVED_PACK_IDS.has(selection.id)) {
         return { state: 'choose-figure', body: selection.body?.id, figure: selection.id };
       }
       try {
@@ -408,7 +409,7 @@ export class FigurePerformance {
   private async target(requested?: DesktopBodyId, selected?: Awaited<ReturnType<FigurePerformance['selection']>>): Promise<Target> {
     const {body, id, native} = selected ?? await this.selection(requested);
     if (native) throw Error('当前模型由 Live2D 桌宠直接加载。请用 Figure 导入原始素材，再在 Coo 桌宠上穿戴生成的形象。');
-    if (!id || id === 'coo' || id === 'whale') throw Error('请在当前接收对话的桌宠上穿戴已安装的 Figure Live2D 形象。内置形象可继续使用 Coo 自带动作。');
+    if (!id || RESERVED_PACK_IDS.has(id)) throw Error('请在当前接收对话的桌宠上穿戴已安装的 Figure Live2D 形象。内置形象可继续使用 Coo 自带动作。');
     const dir = body?.dir ?? join(this.opts.figures, id);
     const st = await lstat(dir);
     if (!st.isDirectory() || st.isSymbolicLink()) throw Error('当前形象目录不受支持');

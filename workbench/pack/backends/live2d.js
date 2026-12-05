@@ -38,8 +38,9 @@ import * as emotionConfig from './emotion-style.js';
 import {bodyCropForScheme,normalizeBodyCrop} from './crop-config.js';
 import {createCropMask,cropPose,interpolateCrop} from './body-crop.js';
 import {normalizeGazeConfig} from './gaze-config.js';
-import {createGrabReaction,normalizeClickReaction,setClickReaction} from './click-reaction.js';
-import {createFigureBodyWithKit, DRAG_FEEDBACK_BASE, nextHandlingBlend, normalizeDragFeedback} from './figure-body.js';
+import {FACES, KIT_EXPRESSIONS} from './pet-body.js';
+import {createGrabReaction,createPokeHandler,normalizeClickReaction,normalizePartBox,normalizePartId,normalizeTouchParts} from './click-reaction.js';
+import {createManagedFigureBody, DRAG_FEEDBACK_BASE, nextHandlingBlend, normalizeDragFeedback, normalizeGroundShadow, normalizeIdleThrottle, normalizePlacement, normalizeRandomBehavior, normalizeSnapEdges, normalizeSnapPose, normalizeWindowSnap} from './figure-body.js';
 
 const SVGNS = 'http://www.w3.org/2000/svg';
 const XHTML = 'http://www.w3.org/1999/xhtml';
@@ -91,7 +92,7 @@ function deriveAnchors([x0, y0, x1, y1], silhouette) {
   };
 }
 
-export async function createLive2DBody(base, opts, entry, kit) {
+export async function createLive2DBody(base, opts, entry) {
   const { host } = opts;
   const doc = host.root.ownerDocument;
   boot();
@@ -134,7 +135,7 @@ export async function createLive2DBody(base, opts, entry, kit) {
   const bodyMask = createCropMask(doc, fo);
 
   const gl = canvas.getContext('webgl', {
-    alpha: true, premultipliedAlpha: true, antialias: true,
+    alpha: true, premultipliedAlpha: true, antialias: true, preserveDrawingBuffer: true,
   });
   if (!gl) throw new Error('这个环境无法启用 WebGL');
   const limits = graphicsLimits(gl);
@@ -313,6 +314,14 @@ export async function createLive2DBody(base, opts, entry, kit) {
   const lipSyncIds = [];
   for (let i = 0; i < setting.getEyeBlinkParameterCount(); i++) eyeBlinkIds.push(setting.getEyeBlinkParameterId(i));
   for (let i = 0; i < setting.getLipSyncParameterCount(); i++) lipSyncIds.push(setting.getLipSyncParameterId(i));
+  const modelHitAreas = [];
+  if (typeof setting.getHitAreasCount === 'function') {
+    for (let i = 0; i < setting.getHitAreasCount(); i++) {
+      const name = setting.getHitAreaName?.(i) || '';
+      const areaId = setting.getHitAreaId?.(i);
+      if (name && areaId) modelHitAreas.push({ id: normalizePartId(name, i), name, areaId });
+    }
+  }
 
   const clips = new Map();
   for (const m of entry.motions ?? []) {
@@ -689,7 +698,12 @@ export async function createLive2DBody(base, opts, entry, kit) {
     writeRole('mouthOpen', mouth?.base ?? 0);
 
     // 5) 视线 + 头身跟随（表演层的待机动作叠在宿主跟随之上）
-    const look = neutralPose ? [0, 0] : (Array.isArray(frame.look) ? frame.look : [0, 0]);
+    const statusLook = !neutralPose && !previewState && !engine && !(frame.talk > 0.02) && typeof frame.status === 'string'
+      ? (frame.status === 'read' || frame.status === 'write' || frame.status === 'type' ? [0, 0.28]
+        : frame.status === 'search' || frame.status === 'look' ? [Math.sin(t * 1.9) * 0.3, 0.08] : null)
+      : null;
+    const rawLook = neutralPose ? [0, 0] : (Array.isArray(frame.look) ? frame.look : [0, 0]);
+    const look = statusLook ? [clamp((rawLook[0] ?? 0) * 0.4 + statusLook[0], -1, 1), clamp((rawLook[1] ?? 0) * 0.4 + statusLook[1], -1, 1)] : rawLook;
     const eyeLook = customGaze && !neutralPose && !previewState ? eyeLookForFrame(look, face, frame, dt) : look;
     // Kit sends degrees. Convert them to the normalized model input before blending.
     const tilt = neutralPose ? 0 : (frame.tilt ?? 0) / (bongoInput ? 1 : 30);
@@ -1382,7 +1396,7 @@ export async function createLive2DBody(base, opts, entry, kit) {
       const heldFace = previewState?.interaction === 'grab'
         ? {word:previewState.word, weight:1, age:frame.t, held:true}
         : grabReaction?.frame(dt);
-      if (heldFace) heldFace.look = kit.FACES?.[heldFace.word]?.f(heldFace.age ?? 0);
+      if (heldFace) heldFace.look = FACES?.[heldFace.word]?.f(heldFace.age ?? 0);
       elapsedBetweenDraws = 0;
       const layer = performancePlayback?.frame();
       let nativeValues = [];
@@ -1533,7 +1547,7 @@ export async function createLive2DBody(base, opts, entry, kit) {
   const motionWords = new Set((profile.native?.bindings ?? []).filter(binding =>
     profile.native.resources.find(resource => resource.id === binding.resource)?.kind === 'motion').map(binding => binding.word));
   const grabReaction = opts.preview ? null : createGrabReaction(profile.native?.grabReaction,
-    word => kit.KIT_EXPRESSIONS.includes(word) && !motionWords.has(word));
+    word => KIT_EXPRESSIONS.includes(word) && !motionWords.has(word));
   const bodyHost = bongoInput ? { ...host, start: { ...host.start, facing: 1 } }
     : grabReaction ? { ...host, emit(kind, detail) {
       grabReaction.event(kind, detail);
@@ -1551,10 +1565,122 @@ export async function createLive2DBody(base, opts, entry, kit) {
       for (const [id, action] of savedActions) words[id] = {motion:{seconds:action.seconds}};
     } catch (error) { console.warn('[l2d] Figure performance unavailable', error); }
   }
+  const placementMode = bongoInput ? (profile.placement === 'pin' || profile.placement === 'free' ? profile.placement : 'floor') : normalizePlacement(profile.placement);
+  const snapEdgesConfig = !bongoInput ? normalizeSnapEdges(profile.snapEdges, profile.windowSnap, profile.placement) : { windowTop: false, screenSides: false };
+  const windowSnapEnabled = !bongoInput && snapEdgesConfig.windowTop;
+  const snapPoseWord = !bongoInput ? normalizeSnapPose(profile.snapPose) : '';
+  const idleThrottleEnabled = normalizeIdleThrottle(profile.idleThrottle, false);
+  const randomBehaviorConfig = normalizeRandomBehavior(profile.randomBehavior);
+  const groundShadowEnabled = normalizeGroundShadow(profile.groundShadow) && !bongoArt?.hasBackground;
+  const declaredPartIds = new Set(Array.isArray(manifest?.parts) ? manifest.parts.filter(p => p && typeof p.id === 'string').map(p => p.id) : []);
+  const configuredTouchParts = normalizeTouchParts(profile.native?.touchParts);
+
+  function modelToLogo(mx, my) {
+    const mm = model._modelMatrix;
+    if (!mm) return [BOX / 2, BOX / 2];
+    return [(mm.transformX(mx) + 1) * 0.5 * BOX, (1 - mm.transformY(my)) * 0.5 * BOX];
+  }
+  function logoToModel(lx, ly) {
+    const mm = model._modelMatrix;
+    if (!mm) return [0, 0];
+    const nx = (lx / BOX) * 2 - 1;
+    const ny = 1 - (ly / BOX) * 2;
+    return [mm.invertTransformX(nx), mm.invertTransformY(ny)];
+  }
+  function drawableIndexMap() {
+    const core = model._model;
+    const map = new Map();
+    const count = core?.getDrawableCount?.() ?? 0;
+    for (let i = 0; i < count; i++) {
+      const id = core.getDrawableId?.(i)?.getString?.() ?? core._drawableIds?.[i] ?? '';
+      if (id) map.set(String(id), i);
+    }
+    return map;
+  }
+  function drawableLogoBounds(indices) {
+    const core = model._model;
+    if (!core || !indices.length) return null;
+    let x0 = Infinity, y0 = Infinity, x1 = -Infinity, y1 = -Infinity;
+    for (const idx of indices) {
+      const count = core.getDrawableVertexCount?.(idx) ?? 0;
+      const verts = core.getDrawableVertexPositions?.(idx);
+      if (!verts || count <= 0) continue;
+      for (let v = 0; v < count * 2; v += 2) {
+        const [lx, ly] = modelToLogo(verts[v], verts[v + 1]);
+        if (lx < x0) x0 = lx;
+        if (ly < y0) y0 = ly;
+        if (lx > x1) x1 = lx;
+        if (ly > y1) y1 = ly;
+      }
+    }
+    return Number.isFinite(x0) ? normalizePartBox([x0, y0, x1, y1]) : null;
+  }
+  function pointInDrawable(idx, mx, my) {
+    const core = model._model;
+    if (!core) return false;
+    const vCount = core.getDrawableVertexCount?.(idx) ?? 0;
+    const verts = core.getDrawableVertexPositions?.(idx);
+    if (!verts || vCount <= 0) return false;
+    let minX = Infinity, minY = Infinity, maxX = -Infinity, maxY = -Infinity;
+    for (let v = 0; v < vCount * 2; v += 2) {
+      const vx = verts[v], vy = verts[v + 1];
+      if (vx < minX) minX = vx; if (vy < minY) minY = vy;
+      if (vx > maxX) maxX = vx; if (vy > maxY) maxY = vy;
+    }
+    if (mx < minX || mx > maxX || my < minY || my > maxY) return false;
+    const indices = core.getDrawableVertexIndices?.(idx);
+    const iCount = core.getDrawableVertexIndexCount?.(idx) ?? indices?.length ?? 0;
+    if (!indices || iCount < 3) return true;
+    for (let t = 0; t + 2 < iCount; t += 3) {
+      const i0 = indices[t] * 2, i1 = indices[t + 1] * 2, i2 = indices[t + 2] * 2;
+      const ax = verts[i0], ay = verts[i0 + 1], bx = verts[i1], by = verts[i1 + 1], cx = verts[i2], cy = verts[i2 + 1];
+      const d1 = (mx - bx) * (ay - by) - (ax - bx) * (my - by);
+      const d2 = (mx - cx) * (by - cy) - (bx - cx) * (my - cy);
+      const d3 = (mx - ax) * (cy - ay) - (cx - ax) * (my - ay);
+      if (!((d1 < 0 || d2 < 0 || d3 < 0) && (d1 > 0 || d2 > 0 || d3 > 0))) return true;
+    }
+    return false;
+  }
+  function detectHitPart(logoPoint) {
+    if (!logoPoint || !Number.isFinite(logoPoint.x) || !Number.isFinite(logoPoint.y) || !configuredTouchParts.length) return undefined;
+    const dMap = drawableIndexMap();
+    const [mx, my] = logoToModel(logoPoint.x, logoPoint.y);
+    const nx = (logoPoint.x / BOX) * 2 - 1;
+    const ny = 1 - (logoPoint.y / BOX) * 2;
+    for (const part of configuredTouchParts) {
+      let matched = false;
+      if (part.kind === 'box' && part.box) {
+        const [x0, y0, x1, y1] = part.box;
+        matched = logoPoint.x >= x0 && logoPoint.x <= x1 && logoPoint.y >= y0 && logoPoint.y <= y1;
+      } else if (part.kind === 'mesh' && Array.isArray(part.drawables)) {
+        for (const dId of part.drawables) {
+          const idx = dMap.get(dId);
+          if (idx !== undefined && pointInDrawable(idx, mx, my)) { matched = true; break; }
+        }
+      } else if (part.kind === 'hitArea' && part.areaName && typeof model.hitTest === 'function') {
+        try { matched = Boolean(model.hitTest(part.areaName, nx, ny)); } catch { matched = false; }
+      }
+      if (matched) {
+        return {
+          id: part.id,
+          reportToCoo: part.reportToCoo === true && declaredPartIds.has(part.id),
+          pool: part.pool,
+        };
+      }
+    }
+    return undefined;
+  }
   const bodyOptions = { figure, words, css: 'foreignObject{pointer-events:none}' + hideNativeEffects };
-  const body = createFigureBodyWithKit(kit, bodyHost, bodyOptions, {
-    fixedFacing, breathingScale: bongoInput || profile.breathingScale !== false,
+  const body = createManagedFigureBody(bodyHost, bodyOptions, {
+    fixedFacing,
+    breathingScale: bongoInput || profile.breathingScale !== false,
     dragFeedback: bongoInput ? undefined : dragFeedback,
+    groundShadow: groundShadowEnabled,
+    kitParticles: !emotionEffectsEnabled,
+    placement: placementMode,
+    windowSnap: windowSnapEnabled,
+    snapEdges: snapEdgesConfig,
+    snapPose: snapPoseWord,
   });
   const doLocalWord = body.do.bind(body);
   const configuredPool = profile.native?.clickPool;
@@ -1582,13 +1708,29 @@ export async function createLive2DBody(base, opts, entry, kit) {
   }
   const cueBase = body.cue.bind(body);
   body.cue = (kind) => { cueBase(kind); triggerEmotionEffect(kind); };
-  if (!opts.preview) setClickReaction(body, normalizeClickReaction(profile.clickReaction), () => {
-    clickExpression = true;
-    cueBase('cheer');
-  }, { words: clickPool, play(word) {
-    clickExpression = false;
-    return finishWord(word, doLocalWord(word));
-  } });
+  if (!opts.preview) {
+    const clickMode = normalizeClickReaction(profile.clickReaction);
+    if (clickMode !== 'native' || clickPool.length || configuredTouchParts.length) {
+      figure.poke = createPokeHandler({
+        mode: clickMode,
+        words: clickPool,
+        hitPart: detectHitPart,
+        showExpression() {
+          clickExpression = true;
+          cueBase('cheer');
+        },
+        nativePoke() {
+          clickExpression = false;
+          const faces = ['happy', 'wink', 'surprised', 'love', 'angry'].filter(w => body.words.includes(w));
+          if (faces.length) doLocalWord(faces[Math.floor(Math.random() * faces.length)]);
+        },
+        play(word) {
+          clickExpression = false;
+          return finishWord(word, doLocalWord(word));
+        },
+      });
+    }
+  }
   if (grabReaction) {
     const pointer = body.pointer.bind(body);
     body.pointer = (type, point) => {
@@ -1622,6 +1764,11 @@ export async function createLive2DBody(base, opts, entry, kit) {
   const shadow = host.root.querySelector('svg.kit > ellipse.shadow');
   let fittedShadow;
   function drawShadow() {
+    if (!groundShadowEnabled) {
+      if (shadow) shadow.style.display = 'none';
+      if (fittedShadow) { fittedShadow.remove(); fittedShadow = undefined; }
+      return;
+    }
     if (!shadow || !silhouette || bongoArt?.hasBackground) return;
     if (!fittedShadow) {
       fittedShadow = shadow.cloneNode(false);
@@ -1645,16 +1792,55 @@ export async function createLive2DBody(base, opts, entry, kit) {
     fittedShadow.setAttribute('ry', String(1 + (ry - 1) * widthScale));
     for (const name of ['cy', 'opacity']) fittedShadow.setAttribute(name, shadow.getAttribute(name) ?? '0');
   }
+  let idleQuietSec = 0, idleThrottleAccum = 0;
+  let randomIdleTimer = randomBehaviorConfig.intervalSec * (0.85 + Math.random() * 0.3);
+  const wakeFromIdleThrottle = () => { idleQuietSec = 0; idleThrottleAccum = 0; };
+  {
+    const ptrPrev = body.pointer.bind(body);
+    body.pointer = (type, p) => {
+      if (type === 'move' || type === 'down' || type === 'up') wakeFromIdleThrottle();
+      return ptrPrev(type, p);
+    };
+  }
   const step = body.step.bind(body);
   body.step = (dt, draw = true) => {
     if (!renderFailure) {
-      if (draw && texturesReady) performancePlayback?.poll();
       const delta = Number.isFinite(dt) && dt > 0 ? dt : 0;
+      const l = body.layout?.();
+      if (l?.moving || l?.busy || l?.pressing) wakeFromIdleThrottle();
+      else idleQuietSec += delta;
+
+      if (!opts.preview && randomBehaviorConfig.mode !== 'off' && l?.mode === 'idle' && !l?.busy && !l?.pressing) {
+        randomIdleTimer -= delta;
+        if (randomIdleTimer <= 0) {
+          randomIdleTimer = randomBehaviorConfig.intervalSec * (0.85 + Math.random() * 0.3);
+          const pool = body.words.filter((w) => {
+            if (w === 'neutral' || w === 'stand' || w === 'walk' || w === 'run' || w === 'sleep' || w === 'sit' || w === 'dizzy') return false;
+            const isFace = KIT_EXPRESSIONS.includes(w) || words[w]?.expression;
+            const isMot = !isFace;
+            if (randomBehaviorConfig.mode === 'expressions') return isFace;
+            if (randomBehaviorConfig.mode === 'motions') return isMot;
+            return true;
+          });
+          if (pool.length) body.do(pool[Math.floor(Math.random() * pool.length)]);
+        }
+      }
+
+      let effectiveDraw = draw;
+      if (draw && idleThrottleEnabled && !opts.preview && idleQuietSec >= 45) {
+        idleThrottleAccum += delta;
+        if (idleThrottleAccum < 1 / 15) effectiveDraw = false;
+        else idleThrottleAccum = 0;
+      } else {
+        idleThrottleAccum = 0;
+      }
+
+      if (effectiveDraw && texturesReady) performancePlayback?.poll();
       bodyStepTime = delta;
       elapsedBetweenDraws = Math.min(0.1, elapsedBetweenDraws + delta);
-      if (texturesReady && draw) settleWardrobe();
+      if (texturesReady && effectiveDraw) settleWardrobe();
       updateCrop(delta);
-      step(dt, draw);
+      step(dt, effectiveDraw);
     }
     if (renderFailure) {
       // Coo switches to its built-in figure when a running body reports an error.
@@ -1746,13 +1932,141 @@ export async function createLive2DBody(base, opts, entry, kit) {
       body.do(word || 'neutral');
     },
     stop(){previewState=null;native=createNativeActions({...profile.native,bindings:[]});body.do?.('neutral');},
+    hitAreas(){
+      const dMap = drawableIndexMap();
+      return modelHitAreas.map(area => {
+        const dId = typeof area.areaId?.getString === 'function' ? area.areaId.getString() : String(area.areaId || '');
+        const idx = dMap.get(dId);
+        return { areaName: area.name, drawableId: dId, box: idx !== undefined ? drawableLogoBounds([idx]) : null };
+      });
+    },
+    pickDrawable(stageX, stageY){
+      const ctm = fo.parentNode?.getCTM?.();
+      if (!ctm) return null;
+      let lx = stageX, ly = stageY;
+      try {
+        const inv = ctm.inverse();
+        lx = inv.a * stageX + inv.c * stageY + inv.e;
+        ly = inv.b * stageX + inv.d * stageY + inv.f;
+      } catch { return null; }
+      const core = model._model;
+      if (!core) return null;
+      const [mx, my] = logoToModel(lx, ly);
+      const count = core.getDrawableCount?.() ?? 0;
+      const orders = core.getRenderOrders?.() ?? core.getDrawableRenderOrders?.();
+      const orderList = [];
+      for (let i = 0; i < count; i++) {
+        const opacity = core.getDrawableOpacity?.(i) ?? 1;
+        const visible = core.getDrawableDynamicFlagIsVisible ? core.getDrawableDynamicFlagIsVisible(i) : true;
+        if (!visible || opacity <= 0.03) continue;
+        orderList.push({ idx: i, order: orders ? orders[i] : i });
+      }
+      orderList.sort((a, b) => b.order - a.order);
+      for (const { idx } of orderList) {
+        if (pointInDrawable(idx, mx, my)) {
+          const drawableId = String(core.getDrawableId?.(idx)?.getString?.() ?? core._drawableIds?.[idx] ?? `Mesh_${idx}`);
+          return { drawableId, box: drawableLogoBounds([idx]), logoPoint: [Math.round(lx * 10) / 10, Math.round(ly * 10) / 10] };
+        }
+      }
+      return null;
+    },
+    stageToLogo(stageX, stageY){
+      const ctm = fo.parentNode?.getCTM?.();
+      if (!ctm) return [128, 128];
+      try {
+        const inv = ctm.inverse();
+        return [
+          Math.max(0, Math.min(256, Math.round((inv.a * stageX + inv.c * stageY + inv.e) * 10) / 10)),
+          Math.max(0, Math.min(256, Math.round((inv.b * stageX + inv.d * stageY + inv.f) * 10) / 10)),
+        ];
+      } catch { return [128, 128]; }
+    },
+    hoverDrawable(stageX, stageY){
+      let hoverRect = fo.parentNode?.querySelector?.('rect.figure-part-hover');
+      if (!Number.isFinite(stageX) || !Number.isFinite(stageY)) {
+        hoverRect?.remove();
+        return null;
+      }
+      const picked = this.pickDrawable(stageX, stageY);
+      if (!picked?.box || !fo.parentNode) {
+        hoverRect?.remove();
+        return null;
+      }
+      if (!hoverRect) {
+        hoverRect = doc.createElementNS(SVGNS, 'rect');
+        hoverRect.setAttribute('class', 'figure-part-hover');
+        hoverRect.setAttribute('fill', 'rgba(245, 158, 11, 0.18)');
+        hoverRect.setAttribute('stroke', '#f59e0b');
+        hoverRect.setAttribute('stroke-width', '1.5');
+        hoverRect.setAttribute('rx', '3');
+        hoverRect.style.pointerEvents = 'none';
+        fo.parentNode.appendChild(hoverRect);
+      }
+      hoverRect.setAttribute('x', String(picked.box[0]));
+      hoverRect.setAttribute('y', String(picked.box[1]));
+      hoverRect.setAttribute('width', String(Math.max(3, picked.box[2] - picked.box[0])));
+      hoverRect.setAttribute('height', String(Math.max(3, picked.box[3] - picked.box[1])));
+      return picked;
+    },
+    highlightPart(part){
+      let rect = fo.parentNode?.querySelector?.('rect.figure-part-highlight');
+      for (const sub of fo.parentNode?.querySelectorAll?.('rect.figure-part-mesh-item') ?? []) sub.remove();
+      if (!part) { rect?.remove(); return null; }
+      let box = null;
+      const dMap = drawableIndexMap();
+      if (part.kind === 'box' && part.box) box = normalizePartBox(part.box);
+      else if (part.kind === 'mesh' && Array.isArray(part.drawables)) {
+        const indices = part.drawables.map(d => dMap.get(d)).filter(i => i !== undefined);
+        box = drawableLogoBounds(indices) ?? normalizePartBox(part.box);
+        if (fo.parentNode && indices.length > 1) {
+          for (const idx of indices) {
+            const sb = drawableLogoBounds([idx]);
+            if (!sb) continue;
+            const sr = doc.createElementNS(SVGNS, 'rect');
+            sr.setAttribute('class', 'figure-part-mesh-item');
+            sr.setAttribute('x', String(sb[0]));
+            sr.setAttribute('y', String(sb[1]));
+            sr.setAttribute('width', String(Math.max(3, sb[2] - sb[0])));
+            sr.setAttribute('height', String(Math.max(3, sb[3] - sb[1])));
+            sr.setAttribute('fill', 'rgba(47, 168, 255, 0.1)');
+            sr.setAttribute('stroke', 'rgba(47, 168, 255, 0.75)');
+            sr.setAttribute('stroke-width', '1');
+            sr.setAttribute('rx', '2');
+            sr.style.pointerEvents = 'none';
+            fo.parentNode.appendChild(sr);
+          }
+        }
+      } else if (part.kind === 'hitArea' && part.areaName) {
+        const area = modelHitAreas.find(a => a.name === part.areaName);
+        const dId = typeof area?.areaId?.getString === 'function' ? area.areaId.getString() : String(area?.areaId || '');
+        const idx = dMap.get(dId);
+        box = idx !== undefined ? drawableLogoBounds([idx]) : null;
+      }
+      if (!box || !fo.parentNode) { rect?.remove(); return null; }
+      if (!rect) {
+        rect = doc.createElementNS(SVGNS, 'rect');
+        rect.setAttribute('class', 'figure-part-highlight');
+        rect.setAttribute('fill', 'rgba(47, 168, 255, 0.14)');
+        rect.setAttribute('stroke', '#2fa8ff');
+        rect.setAttribute('stroke-width', '1.6');
+        rect.setAttribute('stroke-dasharray', '4 3');
+        rect.setAttribute('rx', '4');
+        rect.style.pointerEvents = 'none';
+        fo.parentNode.appendChild(rect);
+      }
+      rect.setAttribute('x', String(box[0]));
+      rect.setAttribute('y', String(box[1]));
+      rect.setAttribute('width', String(Math.max(4, box[2] - box[0])));
+      rect.setAttribute('height', String(Math.max(4, box[3] - box[1])));
+      return box;
+    },
   };
   if(opts.preview)globalThis.__l2dStaticSample=(sample,size=previewPixels||512)=>{
     changeWardrobe(()=>wardrobe.select(sample.picks||{}));settleWardrobe();
     const png=globalThis.__l2dNativeSample(sample.resource||'__neutral__',sample.time,sample.word,false,size,sample.overlays||[],sample.nativeOnly);
     return {png,fit:fitCopy(),picks:wardrobe.state(),values:wardrobe.inspect()};
   };
-  const motionKind = bongoInput || profile.motion?.kind === 'stand' ? 'stand' : 'roam';
+  const motionKind = bongoInput || profile.motion?.kind === 'stand' || placementMode === 'pin' ? 'stand' : 'roam';
   if (SIMPLE && motionKind === 'stand') {
     // 站定：无论 Coo / 预览传什么 roam，都强制 off；正面立绘也不镜像。
     const setBase = body.set.bind(body);
@@ -1770,7 +2084,7 @@ export async function createLive2DBody(base, opts, entry, kit) {
       body.step = (dt, draw) => {
         try {
           const l = body.layout?.();
-          if (l?.mode === 'idle' && !l.pressing && !l.busy) body.place(l.x, 1);
+          if (l?.mode === 'idle' && !l.pressing && !l.busy && l.facing !== 1) body.place(l.x, 1, l.y);
         } catch { /* ignore */ }
         stepBase(dt, draw);
       };

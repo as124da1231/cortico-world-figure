@@ -191,8 +191,17 @@ export async function inspectNative(model,{signal}={}){
    assets.push([name,hash.digest('hex')]);
   }catch(e){signal?.throwIfAborted();assets.push([name,'missing']);if(required.has(name)&&!missingRequiredAssets.includes(name))missingRequiredAssets.push(name);}
  }
+ const hitAreas=[];
+ const seenHitAreaNames=new Set();
+ for(const area of Array.isArray(manifest.HitAreas)?manifest.HitAreas:[]){
+  const areaName=String(area?.Name||'').trim().slice(0,120);
+  const areaId=String(area?.Id||'').trim().slice(0,120);
+  if(!areaName||seenHitAreaNames.has(areaName))continue;
+  seenHitAreaNames.add(areaName);
+  hitAreas.push({areaName,areaId});
+ }
  const fingerprint=digest(JSON.stringify({model:await readFile(await localFile(root,model.file),'utf8'),assets,metadataHashes,resources:resources.map(r=>[r.file,r.hash])}));
- return {model,fingerprint,resources,warnings,missingRequiredAssets,truncated:scanned>3000||resources.length>=256};
+ return {model,fingerprint,resources,hitAreas,warnings,missingRequiredAssets,truncated:scanned>3000||resources.length>=256};
 }
 
 export function validateBindings(catalog,bindings){

@@ -1,5 +1,10 @@
 function mountWorkbenchLibrary({grid, search, sort, countLabel, clearAll, el, t, zh, readState, actions}) {
   const doc = grid.ownerDocument;
+  const bongoModeNames = {
+    standard: ['键鼠', 'Mouse+KB'],
+    keyboard: ['键盘', 'Keyboard'],
+    gamepad: ['手柄', 'Gamepad'],
+  };
   function renderGrid() {
     const {state, initialized, startupFailed, editingId} = readState();
     grid.replaceChildren();
@@ -62,7 +67,9 @@ function mountWorkbenchLibrary({grid, search, sort, countLabel, clearAll, el, t,
       titleEl.title = b.id;
       info.appendChild(titleEl);
       const metaRow = el('div', 'l2d-card-meta');
-      const metadata = `${(b.bytes / 1048576).toFixed(1)} MB · ${clock(b.at)}`;
+      const modePair = b.kind === 'bongocat' && b.bongoMode ? bongoModeNames[b.bongoMode] : null;
+      const modePrefix = modePair ? `${zh ? modePair[0] : modePair[1]} · ` : '';
+      const metadata = `${modePrefix}${(b.bytes / 1048576).toFixed(1)} MB · ${clock(b.at)}`;
       const meta = el('span', 'meta', metadata);
       meta.title = metadata;
       metaRow.append(meta);
@@ -86,14 +93,17 @@ function mountWorkbenchLibrary({grid, search, sort, countLabel, clearAll, el, t,
       cardActions.appendChild(install);
 
       const row = el('div', 'row');
-      const edit = el('button', 'l2d-btn sm l2d-card-edit', t('编辑', 'Edit'));
-      edit.title = t('编辑名称、简介和取景', 'Edit name, description and framing');
+      const edit = el('button', 'l2d-btn sm l2d-card-edit', b.kind === 'bongocat' ? t('管理', 'Manage') : t('编辑', 'Edit'));
+      edit.title = b.kind === 'bongocat'
+        ? t('管理 BongoCat 挂件位置、镜像跟随与原生动作', 'Manage BongoCat widget placement, mirror and native actions')
+        : t('编辑名称、简介、贴靠和取景', 'Edit name, description, docking and framing');
       edit.setAttribute('aria-description', edit.title);
       edit.addEventListener('click', () => { if (!state.busy) actions.edit(b, '.l2d-card-edit'); });
+
       const del = el('button', 'l2d-btn sm danger', t('删除', 'Delete'));
       del.addEventListener('click', () => actions.remove(b.id));
       del.classList.add('quiet');
-      if (b.manualAvailable) {
+      if (b.manualAvailable && b.kind !== 'bongocat') {
         const bind = el('button','l2d-btn sm l2d-card-binding');
         bind.type = 'button';
         bind.dataset.buildId = b.id;
@@ -102,7 +112,7 @@ function mountWorkbenchLibrary({grid, search, sort, countLabel, clearAll, el, t,
         bind.append(el('span','l2d-card-binding-label'), spinner);
         actions.paintBinding(bind);
         bind.addEventListener('click', () => actions.bind(b.id));
-        row.append(bind);
+        row.prepend(bind);
       }
       row.append(edit, del);
       cardActions.appendChild(row);

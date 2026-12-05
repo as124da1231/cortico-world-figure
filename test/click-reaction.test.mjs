@@ -1,8 +1,8 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import { JSDOM } from 'jsdom';
-import { createBody } from '../workbench/vendor/coo-kit/kit/body.js';
-import { createGrabReaction, normalizeClickReaction, setClickReaction } from '../workbench/pack/backends/click-reaction.js';
+import { createManagedFigureBody } from '../workbench/pack/backends/figure-body.js';
+import { createGrabReaction, createPokeHandler, normalizeClickReaction } from '../workbench/pack/backends/click-reaction.js';
 import { createNativeActions } from '../workbench/pack/backends/native-actions.js';
 
 function createPet(t, mode, options) {
@@ -10,17 +10,26 @@ function createPet(t, mode, options) {
   t.after(() => dom.window.close());
   const events = [];
   let face;
-  const body = createBody({
+  const normalized = normalizeClickReaction(mode);
+  const figure = { draw(_root, _face, frame) { face = frame.face; } };
+  const body = createManagedFigureBody({
     root: dom.window.document.querySelector('main'),
     start: { x: 250 },
     bounds: () => ({ W: 500, H: 420, floorY: 360, S: .7 }),
     emit: (event, detail) => events.push({event, ...detail}),
     sound() {},
-  }, { figure: { draw(_root, _face, frame) { face = frame.face; } } });
+  }, { figure });
   t.after(() => body.dispose());
   body.set({roam:'off'});
   body.step(1/60);
-  setClickReaction(body, normalizeClickReaction(mode), () => body.cue('cheer'), options?.(body));
+  const extra = options?.(body) ?? {};
+  if (normalized !== 'native' || extra.words?.length) {
+    figure.poke = createPokeHandler({
+      mode: normalized,
+      showExpression: () => body.cue('cheer'),
+      ...extra,
+    });
+  }
   const hit = body.layout().hit[0];
   const down = () => body.pointer('down', {...hit,t:1000});
   const up = (ms=100) => body.pointer('up', {...hit,t:1000+ms});

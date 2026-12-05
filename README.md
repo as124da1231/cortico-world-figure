@@ -1,6 +1,6 @@
 # Figure · Live2D 模型一键安装
 
-把自己的 **Live2D 或 BongoCat 模型**变成 Coo / Coopanion 桌宠。拖入模型文件夹或 ZIP，就能生成封面、打包并安装。Live2D 支持通用动作自动适配，也可以亲手组合模型自带的表情、动作和装扮。
+把自己的 **Live2D 或 BongoCat 模型**变成 Coo / Coopanion 桌宠。拖入模型文件夹或 ZIP（包括旧版 `Bongo-Cat-Mver` 素材包），就能快速打包并安装。普通 Live2D 支持通用动作自动适配、多栏装扮与套装预设编辑；BongoCat 采用独立的无 Pixi 原生轻量驱动与专属挂件管理面板。
 
 [下载 GitHub 发行包](https://github.com/as124da1231/cortico-world-figure/releases/latest) · [更新记录](CHANGELOG.md) · [问题反馈](https://github.com/as124da1231/cortico-world-figure/issues) · [爱发电](https://afdian.com/a/coo-desktop-workshop)
 
@@ -9,11 +9,14 @@
 新生成的 Live2D 和 BongoCat 形象包需要 Coo 0.2.14 或更新版本。
 
 - **扩展市场**　在 Coo 的「扩展」页搜索「Live2D 模型一键安装」或填写包名 `cortico-world-figure`。市场跟随 npm 发行版本。
-- **GitHub 发行包**　下载发行页中的 `cortico-world-figure-*.tgz`。解压到保留在本机的路径，再在 Coo「扩展 → 安装 → 本地目录」选择包含 `package.json` 的 `package` 目录。例子如下。
+- **GitHub 发行包 / 本地目录安装**　下载发行页中的 `cortico-world-figure-*.tgz`（或克隆源码仓库）。Coo 的「本地目录」安装采用 `link:` 联接，不会自动替目标目录安装运行依赖，因此选择目录前需先在目录内安装运行依赖：发行包 `.tgz` 解压后进入 `package` 目录执行 `npm install --omit=dev`（克隆的源码目录含锁文件时执行 `npm ci --omit=dev`），再在 Coo「扩展 → 安装 → 本地目录」选择包含 `package.json` 的目录，重启 Coo 并在「World」页启用。例子如下。
 
   ```powershell
   New-Item -ItemType Directory -Force .\figure-extension
-  tar -xzf .\cortico-world-figure-4.1.2.tgz -C .\figure-extension
+  tar -xzf .\cortico-world-figure-4.4.1.tgz -C .\figure-extension
+  Push-Location .\figure-extension\package
+  npm install --omit=dev
+  Pop-Location
   ```
 
 两种方式都需要重启 Coo，再从高级模式打开扩展。Figure 使用当前 Cortico World API 6，完整流程在 Windows 验证。生成封面和实时编辑需要本机 Chrome、Edge 或 Chromium。
@@ -22,8 +25,8 @@
 
 ## 一、导入、打包和穿戴
 
-1. 在「工作台」拖入、粘贴或选择模型文件夹、ZIP 或现有 Coo 形象包。Live2D 文件夹应包含 `.model3.json` 和引用的模型、贴图等资源。新版 BongoCat 模型也用同一入口，保留背景和左右键位图。
-2. 点「一键安装」直接完成，或用「一键打包」先留下工作台卡片。可以从卡片更改名称、预览取景、编辑动作，或再次安装。
+1. 在「工作台」拖入、粘贴或选择模型文件夹、ZIP 或现有 Coo 形象包。同时支持标准 BongoCat 模型与旧版 `Bongo-Cat-Mver`（含 `config.json` 与 `standard` / `keyboard` / `gamepad` 目录），自带 `cover.png` 的 BongoCat 免启动无头浏览器直出封面。
+2. 点「一键安装」直接完成，或用「一键打包」先留下工作台卡片。可以从卡片修改名称、设置位置与跟随策略、编辑动作，或再次安装。
 3. 在 Coo「装扮」里穿戴。重装已有形象后，先切到另一只再切回来，Coo 会重新读取形象文件。
 
 超过 32 MB 的 ZIP 请解压后导入文件夹。Figure 保留原始模型文件，替换已安装的同 ID 形象会保留备份。安装失败时可以从原卡重新尝试。
@@ -36,19 +39,27 @@
 
 工坊下载的 `.figure.zip` 可用工作台的「导入 ZIP」打开。超过导入上限的包可以解压后选「导入文件夹」。
 
-## 二、适配动作和装扮
+## 二、适配动作、装扮预设与 BongoCat 专属管理
+
+### 人形 Live2D 模型
 
 | 适配方式 | 适用场景 |
 | --- | --- |
 | 无 | 直接打包。Live2D 使用通用动作和表情，按模型参数、VTube Studio 配置和物理关系自动适配。 |
-| 人工 | 在浏览器编辑器实时试播原生资源，组合可叠加的表情，设置原生动作的播放规则，以及模型装扮。 |
+| 人工 | 在浏览器编辑器实时试播原生资源，组合可叠加的表情，设置装扮分组与**套装预设**，配置触摸部位。 |
 | AI | 由 Coo 根据文件名、热键、参数曲线和可选关键帧提出方案。使用图片分析的自动安装方案需人工确认。 |
 
-已有卡片点「动作」打开编辑器。点资源名称可以试播，勾选表情加入组合，冲突项会显示原因。鼠标可拖动预览和滚轮缩放。模型缺少对应资源时沿用可用的通用表现。保存更新原卡片，重新安装后生效。每个装扮组单选，各组可以组合。
+- **装扮与套装预设**：在浏览器编辑器「装扮」页为各分组添加选项后，可将当前多栏搭配保存为命名「套装预设」，支持一键切换试穿、覆盖更新和删除，安装后可在 Coo 装扮预设中整套切换。
+- **互动与触摸部位**：在「互动」页点「＋ 点选网格」可在预览角色身上悬停高亮查看 `Drawable` 网格名称、点击连续增减多块网格合并为一个部位（或拖框划定区域），填写传给 Coo 的部位含义并勾选独立反应池。
+- **可选贴靠边与低功耗降帧**：卡片「编辑」可设置桌面落点（默认底边、自由落点、定点挂件）、独立勾选「窗口顶沿贴靠」与「屏幕左右侧边贴靠」、选择可选的「贴靠停驻姿态」（默认保持常态，不强绑坐姿），以及开启空闲低功耗自动降帧与定时随机闲置行为。
 
-在浏览器左栏切到「互动」，点名称试播，勾选词条加入单击播放池。拎起可以指定表情或单独设置随机池。「允许 Coo 调用」关掉的词条仍可用于互动。
+### BongoCat 桌搭挂件
 
-「模型设置」里可调正式画质和编辑预览精度。卡片的「编辑」可调整取景、拖动反馈、呼吸缩放和左右翻面。切换装扮时按模型可见底边自动贴地。
+BongoCat 卡片点击「管理」打开专属的原生管理弹窗（不套用人形 30 词模板）：
+
+- 基于轻量无 Pixi 的 `easy-live2d` 核心驱动，无果冻挤压或脚底阴影，完整还原 7 参数全屏鼠标跟随与窄键位贴图居中补偿。
+- 默认采用屏幕空间同向跟手（开启「画面水平镜像」时自动补偿方向），并支持「反转鼠标左右（面对面模式）」「反转鼠标上下」「暂停鼠标跟随」「Coo 工作时自动敲键联动」「空闲低功耗自动降帧」及「定时随机闲置行为」。
+- 直接列出模型自带的 `.exp3.json` 表情与 `.motion3.json` 动作（自动防死循环），可在线修改中文名、开关是否开放给 Coo 调用、加入单击触发或设为 Coo 装扮栏常驻表情。
 
 ## 三、个性化与语音
 
@@ -71,7 +82,7 @@
 
 主模型编排可试演模型参数动作。试演后对 Coo 说「把刚才的动作保存成抬脚」。保存后重新穿戴同一形象，默认模式也能直接调用「抬脚」。用旧版打包的形象先从 Figure 模型卡重新安装一次。
 
-Figure 复用 SoulLink 的连续表情、过渡和参数混合。独立编排使用其说话调度，语音同步时并行准备语音和演出，按实际播放起点开始。独立服务缺少配置、处理超时或失败时，文字对话照常继续，形象回到本地表现。Coo 管理会话、回复和聊天记录。复用代码采用 Apache-2.0，版本和许可见 [随附说明](workbench/pack/vendor/soullink/README.md)。[SoulLink 上游](https://github.com/nanlingyin/soullink-emotion-sdk)
+Figure 在人形模型上复用 SoulLink 的连续表情、过渡和参数混合，在 BongoCat 挂件上复用 `easy-live2d` 的轻量模块化控制层。Coo 管理会话、回复和聊天记录。各第三方组件的许可与归属见 [NOTICE](NOTICE) 与 [workbench/NOTICE](workbench/NOTICE)。
 
 ## 常见情况
 

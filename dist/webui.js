@@ -1,4 +1,4 @@
-const FIGURE_UI_VERSION = "4.3.0";
+const FIGURE_UI_VERSION = "4.4.1";
 const EMOTION_EFFECTS = Object.freeze(['native', 'kaomoji', 'orb', 'flow', 'bubbles', 'softglow']);
 const EMOTION_EFFECT_SIZES = Object.freeze(['small', 'medium', 'large']);
 
@@ -350,6 +350,189 @@ function validateExpressionOverlays(catalog, resource, overlays = []) {
   return [...overlays].sort();
 }
 
+const CLICK_REACTIONS = ['native', 'expression', 'none'];
+
+function normalizeClickReaction(value) {
+  return CLICK_REACTIONS.includes(value) ? value : 'native';
+}
+
+function normalizePartId(raw, fallbackIndex = 0) {
+  const cleaned = String(raw ?? '')
+    .trim()
+    .replace(/[^a-zA-Z0-9_-]+/g, '_')
+    .replace(/^[^a-zA-Z]+/, '');
+  const base = cleaned ? cleaned[0].toLowerCase() + cleaned.slice(1) : `part_${fallbackIndex + 1}`;
+  return base.slice(0, 32);
+}
+
+function normalizeTouchParts(list, allowedWords) {
+  if (!Array.isArray(list)) return [];
+  const seen = new Set();
+  const out = [];
+  for (const [idx, item] of list.entries()) {
+    if (!item || typeof item !== 'object') continue;
+    const kind = item.kind === 'hitArea' || item.kind === 'mesh' || item.kind === 'box' ? item.kind : null;
+    if (!kind) continue;
+    const id = normalizePartId(item.id || item.areaName || `part_${idx + 1}`, idx);
+    if (!/^[a-z][a-zA-Z0-9_-]{0,31}$/.test(id) || seen.has(id)) continue;
+    seen.add(id);
+    const nameZh = typeof item.nameZh === 'string' ? item.nameZh.replace(/[\u0000-\u001f]/g, '').trim().slice(0, 40) : '';
+    const nameEn = typeof item.nameEn === 'string' ? item.nameEn.replace(/[\u0000-\u001f]/g, '').trim().slice(0, 60) : '';
+    const rawName = typeof item.rawName === 'string' ? item.rawName.trim().slice(0, 80) : '';
+    const reportToCoo = item.reportToCoo === true && Boolean(nameZh || nameEn);
+    const poolRaw = Array.isArray(item.pool) ? item.pool : [];
+    const pool = [...new Set(poolRaw.filter(w => typeof w === 'string' && (!allowedWords || allowedWords.has(w))))];
+    if (kind === 'hitArea') {
+      const areaName = typeof item.areaName === 'string' ? item.areaName.trim().slice(0, 120) : '';
+      if (!areaName) continue;
+      out.push({
+        id, kind, areaName,
+        ...(rawName ? { rawName } : {}),
+        nameZh, ...(nameEn ? { nameEn } : {}),
+        reportToCoo, pool,
+      });
+    } else if (kind === 'mesh') {
+      const drawables = Array.isArray(item.drawables)
+        ? [...new Set(item.drawables.filter(d => typeof d === 'string' && d.trim()).map(d => d.trim().slice(0, 120)))].slice(0, 64)
+        : [];
+      if (!drawables.length) continue;
+      const box = normalizePartBox(item.box);
+      out.push({
+        id, kind, drawables,
+        ...(box ? { box } : {}),
+        ...(rawName ? { rawName } : {}),
+        nameZh, ...(nameEn ? { nameEn } : {}),
+        reportToCoo, pool,
+      });
+    } else if (kind === 'box') {
+      const box = normalizePartBox(item.box);
+      if (!box) continue;
+      out.push({
+        id, kind, box,
+        ...(rawName ? { rawName } : {}),
+        nameZh, ...(nameEn ? { nameEn } : {}),
+        reportToCoo, pool,
+      });
+    }
+  }
+  return out.slice(0, 32);
+}
+
+function normalizePartBox(box) {
+  if (!Array.isArray(box) || box.length !== 4) return null;
+  const nums = box.map(Number);
+  if (nums.some(n => !Number.isFinite(n))) return null;
+  const x0 = Math.max(0, Math.min(256, Math.min(nums[0], nums[2])));
+  const y0 = Math.max(0, Math.min(256, Math.min(nums[1], nums[3])));
+  const x1 = Math.max(0, Math.min(256, Math.max(nums[0], nums[2])));
+  const y1 = Math.max(0, Math.min(256, Math.max(nums[1], nums[3])));
+  if (x1 - x0 < 4 || y1 - y0 < 4) return null;
+  return [
+    Math.round(x0 * 10) / 10,
+    Math.round(y0 * 10) / 10,
+    Math.round(x1 * 10) / 10,
+    Math.round(y1 * 10) / 10,
+  ];
+}
+
+/**
+ * Native `figure.poke(logoPoint)` handler for bundled controllable body.
+ * Evaluates explicit `hitPart(logoPoint)` -> `{ id, reportToCoo, pool } | null`,
+ * triggers per-part pool or fallback global pool, and returns `{ part }` ONLY when `reportToCoo` is explicitly enabled.
+ */
+function createPokeHandler({
+  mode = 'native',
+  words = [],
+  partPools = {},
+  hitPart,
+  showExpression,
+  nativePoke,
+  play,
+} = {}) {
+  const normalizedMode = normalizeClickReaction(mode);
+  const globalPool = Array.isArray(words) ? words.filter(Boolean) : [];
+  let lastWord = '';
+  const lastByPart = new Map();
+
+  function pickFrom(pool, prev) {
+    if (!pool.length) return null;
+    const choices = pool.length > 1 ? pool.filter(w => w !== prev) : pool;
+    return choices[Math.floor(Math.random() * choices.length)];
+  }
+
+  return function onPoke(point) {
+    const rawHit = typeof hitPart === 'function' ? hitPart(point) : undefined;
+    const hit = typeof rawHit === 'string'
+      ? { id: rawHit, reportToCoo: true, pool: Array.isArray(partPools?.[rawHit]) ? partPools[rawHit] : [] }
+      : rawHit && typeof rawHit === 'object' ? rawHit : null;
+    const partId = typeof hit?.id === 'string' && hit.id ? hit.id : undefined;
+    const reportPart = hit?.reportToCoo !== false && partId ? { part: partId } : undefined;
+    const partPool = Array.isArray(hit?.pool) && hit.pool.length
+      ? hit.pool.filter(Boolean)
+      : (partId && Array.isArray(partPools?.[partId]) ? partPools[partId].filter(Boolean) : []);
+
+    if (partPool.length && typeof play === 'function') {
+      const chosen = pickFrom(partPool, lastByPart.get(partId));
+      if (chosen) {
+        lastByPart.set(partId, chosen);
+        play(chosen);
+      }
+      return reportPart;
+    }
+
+    if (globalPool.length && typeof play === 'function') {
+      const chosen = pickFrom(globalPool, lastWord);
+      if (chosen) {
+        lastWord = chosen;
+        play(chosen);
+      }
+      return reportPart;
+    }
+
+    if (normalizedMode === 'expression') {
+      showExpression?.();
+    } else if (normalizedMode === 'native') {
+      nativePoke?.();
+    }
+    return reportPart;
+  };
+}
+
+function randomWord(words) {
+  return words[Math.floor(Math.random() * words.length)];
+}
+
+function createGrabReaction(config, allowed) {
+  const candidates = config?.mode === 'fixed' ? [config.word]
+    : config?.mode === 'random' && Array.isArray(config.pool) ? config.pool : [];
+  const words = candidates.filter(allowed);
+  if (!words.length) return null;
+  let word, held = false, weight = 0, age = 0;
+  return {
+    event(kind, detail) {
+      if (kind === 'touch' && detail?.kind === 'grab' && !held) {
+        word = randomWord(words);
+        held = true;
+        age = 0;
+      } else if (kind === 'mode' && detail?.mode !== 'drag'
+          || kind === 'touch' && ['drop','throw'].includes(detail?.kind)) this.release();
+    },
+    release() { held = false; },
+    frame(dt) {
+      if (!word) return null;
+      weight = held ? Math.min(1, weight + dt / .16) : Math.max(0, weight - dt / .22);
+      if (!held && weight === 0) { word = undefined; return null; }
+      age += dt;
+      return {word, weight, age, held};
+    },
+  };
+}
+
+const manualPartId = typeof normalizePartId === 'function' ? normalizePartId : (raw, idx = 0) => {
+  const c = String(raw ?? '').trim().replace(/[^a-zA-Z0-9_-]+/g, '_').replace(/^[^a-zA-Z]+/, '');
+  return (c ? c[0].toLowerCase() + c.slice(1) : 'part_' + (idx + 1)).slice(0, 32);
+};
+const manualTouchParts = typeof normalizeTouchParts === 'function' ? normalizeTouchParts : list => Array.isArray(list) ? list : [];
 const figurePreviewChoices = t => [['1024','1024 px'],['2048','2048 px'],['unlimited',t('无上限','Unlimited')]];
 
 function openFigureDialog(parent, title, body, { closeLabel, variant = '', onClose, returnFocus, locked = () => false } = {}) {
@@ -526,6 +709,10 @@ async function openBindingEditor(ctx,method,args,onSaved,onClosed) {
   let connected=true;
   let disabledWords = new Set(), clickPool = new Set();
   let grabReaction = {mode:'native',pool:[]};
+  let touchParts = [];
+  let presets = [];
+  let presetNameDraft = '';
+  let activePickMode = '';
   let interactionType = 'click', interactionWord = null;
   let combinationError='',pendingCombination=null,auditionNativeOnly=false;
   let page='actions',groups=[],picks={},groupId=null,optionId='default',optionNameDraft=null,closeGroupDialog;
@@ -586,12 +773,15 @@ async function openBindingEditor(ctx,method,args,onSaved,onClosed) {
     paintSaveProgress();
     skipImages.hidden=!saving;skipImages.disabled=skippingImages;
     const interaction = page==='interaction';
+    const activePart = interaction && interactionType.startsWith('part:') ? touchParts.find(p => 'part:' + p.id === interactionType) : null;
     const fixed = interactionType==='grab' && grabReaction.mode==='fixed';
-    restoreAll.hidden=interaction && (interactionType==='click' ? !clickPool.size
+    restoreAll.hidden=interaction && (activePart ? !activePart.pool.length
+      : interactionType==='click' ? !clickPool.size
       : grabReaction.mode==='native' || (fixed ? !grabReaction.word : !grabReaction.pool.length));
     restoreAll.disabled=!canEdit()||(page==='actions'?!bindings.length:page==='wardrobe'&&!groups.length);
     restoreAll.textContent=interaction ? (fixed?t('清除指定表情','Clear expression'):t('清空播放池','Clear pool'))
       : page==='actions'?t('全部恢复通用','Reset all to generic'):t('恢复默认外观','Default appearance');
+    if(!interaction && activePickMode){activePickMode='';studio?.setPickTool?.(null);studio?.highlightPart?.(null);}
     tabs.hidden=interaction;
     search.placeholder=interaction?t('搜索可播词条','Search playable words'):t('搜索原生资源','Search native resources');
     search.setAttribute('aria-label',search.placeholder);
@@ -620,6 +810,15 @@ async function openBindingEditor(ctx,method,args,onSaved,onClosed) {
       return forGrab && item?.kind==='motion' ? false : Boolean(item) || generic.has(w);
     });
   }
+  function activeSavedTouchParts(playableSet){
+    return manualTouchParts(touchParts.filter(p => p.kind !== 'hitArea' || p.nameZh.trim() || (p.nameEn||'').trim() || p.reportToCoo || p.pool?.length).map(p => ({
+      ...p,
+      nameZh: (p.nameZh || '').trim(),
+      ...(p.nameEn?.trim() ? { nameEn: p.nameEn.trim() } : {}),
+      reportToCoo: Boolean(p.reportToCoo && ((p.nameZh || '').trim() || (p.nameEn || '').trim())),
+      pool: (p.pool || []).filter(w => !playableSet || playableSet.has(w)).sort(),
+    })), playableSet);
+  }
   const changed=()=>{
     const disabled=[...disabledWords].sort();
     const playable = new Set(playableWords()), expressions = new Set(playableWords(true));
@@ -627,13 +826,37 @@ async function openBindingEditor(ctx,method,args,onSaved,onClosed) {
     grabReaction={mode:grabReaction.mode,
       ...(expressions.has(grabReaction.word)?{word:grabReaction.word}:{}),
       pool:grabReaction.pool.filter(w=>expressions.has(w)).sort()};
+    for (const p of touchParts) p.pool = (p.pool || []).filter(w => playable.has(w));
+    const activeGroups = groups.filter(g => g.options?.length > 0);
+    presets = presets.map(pr => ({
+      ...pr,
+      pick: Object.fromEntries(activeGroups.map(g => [
+        g.id,
+        pr.pick?.[g.id] === 'default' || g.options.some(o => o.id === pr.pick?.[g.id]) ? (pr.pick?.[g.id] || 'default') : 'default',
+      ])),
+    }));
+    const baselinePresets = (data.presets || []).map(pr => ({
+      ...pr,
+      pick: Object.fromEntries((data.wardrobe || []).filter(g => g.options?.length > 0).map(g => [
+        g.id,
+        pr.pick?.[g.id] === 'default' || g.options.some(o => o.id === pr.pick?.[g.id]) ? (pr.pick?.[g.id] || 'default') : 'default',
+      ])),
+    }));
+    const serializedParts = activeSavedTouchParts(playable);
+    const baselineParts = manualTouchParts((data.touchParts || []).map(p => ({ ...p, pool: [...(p.pool || [])].sort() })), playable);
     const pool=[...clickPool].sort();
     const savedGrab=data.grabReaction??{mode:'native',pool:[]};
     dirty=signature(bindings)!==signature(data.bindings||[])||JSON.stringify(groups)!==JSON.stringify(data.wardrobe||[])
       ||JSON.stringify(disabled)!==JSON.stringify([...(data.disabledWords||[])].sort())
       ||JSON.stringify(pool)!==JSON.stringify([...(data.clickPool||[])].sort())
-      ||JSON.stringify(grabReaction)!==JSON.stringify(savedGrab);
-    ctx.stageDraft?.(dirty?structuredClone({bindings,wardrobe:groups,disabledWords:disabled,clickPool:pool,grabReaction}):null);
+      ||JSON.stringify(grabReaction)!==JSON.stringify(savedGrab)
+      ||JSON.stringify(serializedParts)!==JSON.stringify(baselineParts)
+      ||JSON.stringify(presets)!==JSON.stringify(baselinePresets);
+    ctx.stageDraft?.(dirty?structuredClone({
+      bindings,wardrobe:groups,disabledWords:disabled,clickPool:pool,grabReaction,
+      ...(serializedParts.length||baselineParts.length?{touchParts:serializedParts}:{}),
+      ...(presets.length||baselinePresets.length?{presets}:{}),
+    }):null);
     syncControls();
   };
   const alive=()=>!closed&&!ctx.signal?.aborted;
@@ -791,7 +1014,8 @@ async function openBindingEditor(ctx,method,args,onSaved,onClosed) {
     }
     right.append(grabModes);
   }
-  right.append(search,tabs,list,binding);
+  const partConfigBox=el('div','figure-part-config');partConfigBox.hidden=true;
+  right.append(partConfigBox,search,tabs,list,binding);
   const paintTargets=(scroll=left.scrollTop)=>{
     const focus=left.contains(doc.activeElement)?doc.activeElement:null;
     const focusKey=page==='wardrobe'?'wardrobeFocus':'targetWord';
@@ -814,6 +1038,7 @@ async function openBindingEditor(ctx,method,args,onSaved,onClosed) {
         button.append(el('span','figure-target-name',title),el('small','figure-target-state',status));
         button.onclick=()=>{
           if(!canEdit())return;
+          activePickMode='';studio?.setPickTool?.(null);studio?.highlightPart?.(null);
           showEditorPane('resources');
           if(interactionType===type)return;
           interactionType=type;interactionWord=null;search.value='';
@@ -821,6 +1046,125 @@ async function openBindingEditor(ctx,method,args,onSaved,onClosed) {
         };
         left.append(button);
       }
+      const partHead=el('div','figure-parts-head');
+      partHead.append(el('h3',null,t('触摸部位','Touch parts')));
+      const partActions=el('div','figure-parts-actions');
+      const finishActivePick=()=>{
+        activePickMode='';
+        studio?.setPickTool?.(null);
+        paintTargets();paintResources();
+      };
+      const startMeshPick=(appendToPart=null)=>{
+        if(!canEdit()||!studio)return;
+        let currentTargetPart = appendToPart;
+        activePickMode = currentTargetPart ? 'append-mesh' : 'new-mesh';
+        ctx.ui?.toast?.(t('在角色身上悬停查看网格，点击可连续多选/取消多块网格，完成后点「完成点选」','Hover over the figure to inspect meshes; click to toggle multiple meshes, then click Done.'), 'ok');
+        studio.setPickTool({
+          mode:'mesh',
+          onPicked(picked){
+            if(!picked?.drawableId){ctx.ui?.toast?.(t('未点中可见网格，请点在角色立绘上重试','No visible mesh at that point.'),'bad');return;}
+            if(currentTargetPart && currentTargetPart.kind==='mesh'){
+              const exists = currentTargetPart.drawables.includes(picked.drawableId);
+              if (exists && currentTargetPart.drawables.length > 1) {
+                currentTargetPart.drawables = currentTargetPart.drawables.filter(d => d !== picked.drawableId);
+              } else if (!exists && currentTargetPart.drawables.length < 24) {
+                currentTargetPart.drawables.push(picked.drawableId);
+              }
+              if(picked.box)currentTargetPart.box=picked.box;
+              studio.highlightPart(currentTargetPart);
+              changed();paintTargets();paintResources();
+              return;
+            }
+            let baseId=manualPartId('mesh_'+picked.drawableId, touchParts.length);
+            const existingIds=new Set(touchParts.map(p=>p.id));
+            let suffix=2;while(existingIds.has(baseId)){baseId=manualPartId('mesh_'+suffix++,touchParts.length);}
+            const created={id:baseId,kind:'mesh',drawables:[picked.drawableId],...(picked.box?{box:picked.box}:{}),rawName:picked.drawableId,nameZh:'',nameEn:'',reportToCoo:false,pool:[]};
+            touchParts.push(created);
+            currentTargetPart = created;
+            activePickMode = 'append-mesh';
+            interactionType='part:'+created.id;interactionWord=null;
+            studio.highlightPart(created);
+            changed();paintTargets();paintResources(0);
+          },
+        });
+        paintTargets();paintResources();
+      };
+      const startBoxDraw=(replacePart=null)=>{
+        if(!canEdit())return;
+        if(!studio){
+          let baseId=manualPartId('area_'+(touchParts.length+1),touchParts.length);
+          const existingIds=new Set(touchParts.map(p=>p.id));
+          let suffix=2;while(existingIds.has(baseId)){baseId=manualPartId('area_'+suffix++,touchParts.length);}
+          const created={id:baseId,kind:'box',box:[84,32,172,112],nameZh:'',nameEn:'',reportToCoo:false,pool:[]};
+          touchParts.push(created);interactionType='part:'+created.id;changed();paintTargets();paintResources(0);return;
+        }
+        activePickMode=replacePart?'replace-box':'new-box';
+        ctx.ui?.toast?.(t('请在中央预览画面按住鼠标拖出部位框选范围','Drag a rectangle over the desired body part on the preview'), 'ok');
+        studio.setPickTool({
+          mode:'box',
+          onBox(box){
+            activePickMode='';studio.setPickTool(null);
+            const norm=[Math.min(box[0],box[2]),Math.min(box[1],box[3]),Math.max(box[0],box[2]),Math.max(box[1],box[3])].map(n=>Math.round(n*10)/10);
+            if(norm[2]-norm[0]<4||norm[3]-norm[1]<4){ctx.ui?.toast?.(t('框选范围太小，请重新拖框','Selection too small. Drag a larger box.'),'bad');paintResources();return;}
+            if(replacePart && replacePart.kind==='box'){
+              replacePart.box=norm;studio.highlightPart(replacePart);changed();paintTargets();paintResources();return;
+            }
+            let baseId=manualPartId('box_'+(touchParts.length+1),touchParts.length);
+            const existingIds=new Set(touchParts.map(p=>p.id));
+            let suffix=2;while(existingIds.has(baseId)){baseId=manualPartId('box_'+suffix++,touchParts.length);}
+            const created={id:baseId,kind:'box',box:norm,nameZh:'',nameEn:'',reportToCoo:false,pool:[]};
+            touchParts.push(created);interactionType='part:'+created.id;interactionWord=null;
+            studio.highlightPart(created);
+            changed();paintTargets();paintResources(0);
+            partConfigBox.querySelector('input[data-part-name-zh]')?.focus({preventScroll:true});
+          },
+        });
+        paintTargets();paintResources();
+      };
+      if(studio){
+        const isPickingMesh = activePickMode==='new-mesh' || activePickMode==='append-mesh';
+        const pickMeshBtn=el('button','l2d-btn sm'+(isPickingMesh?' primary selected':''),isPickingMesh?t('✓ 完成点选','✓ Done picking'):t('＋ 点选网格','＋ Pick mesh'));
+        pickMeshBtn.type='button';pickMeshBtn.dataset.partAdd='mesh';pickMeshBtn.disabled=!canEdit()||(!isPickingMesh&&touchParts.length>=32);
+        pickMeshBtn.onclick=()=>isPickingMesh?finishActivePick():startMeshPick(null);
+        const drawBoxBtn=el('button','l2d-btn sm'+(activePickMode==='new-box'?' selected':''),t('＋ 框选区域','＋ Draw box'));
+        drawBoxBtn.type='button';drawBoxBtn.dataset.partAdd='box';drawBoxBtn.disabled=!canEdit()||touchParts.length>=32;
+        drawBoxBtn.onclick=()=>activePickMode==='new-box'?(activePickMode='',studio.setPickTool(null),paintTargets(),paintResources()):startBoxDraw(null);
+        partActions.append(pickMeshBtn,drawBoxBtn);
+      }else{
+        const addBoxBtn=el('button','l2d-btn sm',t('＋ 新建部位','＋ New part'));
+        addBoxBtn.type='button';addBoxBtn.dataset.partAdd='box';addBoxBtn.disabled=!canEdit()||touchParts.length>=32;
+        addBoxBtn.onclick=()=>startBoxDraw(null);
+        partActions.append(addBoxBtn);
+      }
+      partHead.append(partActions);
+      left.append(partHead);
+      if(!touchParts.length){
+        left.append(el('p','l2d-bind-note figure-parts-empty',t('模型未自带热区，可点选角色网格或框选新建部位。','No preset HitAreas. Pick a mesh or draw a box on the preview to add parts.')));
+      }
+      for(const part of touchParts){
+        const targetKey='part:'+part.id;
+        const selected=interactionType===targetKey;
+        const displayTitle=part.nameZh?.trim()||part.nameEn?.trim()||(part.kind==='hitArea'?`${part.areaName}`:part.kind==='mesh'?`${part.rawName||part.drawables[0]}`:t('自定义框选','Custom area'));
+        const cooTag=part.reportToCoo&&(part.nameZh?.trim()||part.nameEn?.trim())?t('报 Coo','Reports to Coo'):'';
+        const poolTag=part.pool?.length?t(`${part.pool.length} 项`,`${part.pool.length} items`):'';
+        const status=[cooTag,poolTag].filter(Boolean).join(' · ')||t('未启用','Inactive');
+        const btn=el('button','l2d-bind-target'+(selected?' selected':''));
+        btn.type='button';
+        btn.dataset.targetWord=targetKey;
+        btn.setAttribute('aria-pressed',String(selected));
+        btn.append(el('span','figure-target-name',displayTitle),el('small','figure-target-state'+(cooTag?' is-bound':''),status));
+        btn.onclick=()=>{
+          if(!canEdit())return;
+          activePickMode='';studio?.setPickTool?.(null);
+          showEditorPane('resources');
+          interactionType=targetKey;interactionWord=null;search.value='';
+          studio?.highlightPart?.(part);
+          syncControls();paintTargets();paintResources(0);play();
+        };
+        left.append(btn);
+      }
+      left._startMeshPick=startMeshPick;
+      left._startBoxDraw=startBoxDraw;
     }
     else {
       for(const [key,title] of [['expressions',t('表情','Expressions')],['motions',t('动作','Motions')]]) {
@@ -881,6 +1225,18 @@ async function openBindingEditor(ctx,method,args,onSaved,onClosed) {
     binding.classList.remove('has-motion-mode');
     if(page==='wardrobe'){paintWardrobeSelection();return;}
     if(page==='interaction'){
+      const activePart=interactionType.startsWith('part:')?touchParts.find(p=>'part:'+p.id===interactionType):null;
+      if(activePart){
+        const displayName=activePart.nameZh?.trim()||activePart.nameEn?.trim();
+        const cooNote=activePart.reportToCoo&&displayName
+          ? t(`点按此部位时，Coo 将收到「碰在${displayName}上」。`,`Tapping this part tells Coo it was touched on “${displayName}”.`)
+          : t('未开启向 Coo 报告，点按此部位仅触发本地反应池，不会把内部代号发给 Coo。','Reporting to Coo is off; tapping plays local reactions without sending raw IDs to Coo.');
+        binding.replaceChildren(
+          el('p','figure-interaction-summary',t(`部位反应池 · ${activePart.pool.length} 项`,`Part pool · ${activePart.pool.length} items`)),
+          el('p','l2d-bind-note',cooNote),
+        );
+        paintSummary();return;
+      }
       const grab=interactionType==='grab';
       const fixed=grab&&grabReaction.mode==='fixed';
       const count=grab?grabReaction.pool.length:clickPool.size;
@@ -890,7 +1246,7 @@ async function openBindingEditor(ctx,method,args,onSaved,onClosed) {
       const detail=grab
         ? grabReaction.mode==='native'?t('拎起时沿用 Coo 原有表现。','Use the original Coo reaction when grabbed.')
           : t('拎起时选一次，松手后淡出。未选择时沿用原生反应。','Choose once per grab and fade out on release. Uses the original reaction when empty.')
-        : t('单击时随机播放一项。池为空时沿用形象的单击设置。','Play one random word per click. An empty pool uses the figure’s click setting.');
+        : t('未命中独立部位池时，单击随机播放一项；池为空时沿用形象单击设置。','Plays one random word when no per-part pool overrides it.');
       binding.replaceChildren(el('p','figure-interaction-summary',title),el('p','l2d-bind-note',detail));
       paintSummary();return;
     }
@@ -980,7 +1336,132 @@ async function openBindingEditor(ctx,method,args,onSaved,onClosed) {
     }
     binding.append(caption,chips,warning,actions);paintSummary();
   };
+  function renderPartConfig(part){
+    partConfigBox.replaceChildren();
+    partConfigBox.hidden=!part;
+    if(!part)return;
+    const sourceText=part.kind==='hitArea'
+      ? t(`原画师热区标识：${part.areaName}`,`Model HitArea: ${part.areaName}`)
+      : part.kind==='mesh'
+      ? t(`已选模型网格（${part.drawables.length} 块）：${part.drawables.join('、')}`,`Selected meshes (${part.drawables.length}): ${part.drawables.join(', ')}`)
+      : t(`自定义框选坐标：[${part.box.join(', ')}]`,`Custom box: [${part.box.join(', ')}]`);
+    const topBar=el('div','figure-part-source-row');
+    const sourceTag=el('span','figure-part-source-tag',sourceText);
+    sourceTag.title=sourceText;
+    topBar.append(sourceTag);
+    const ops=el('div','figure-part-ops');
+    if(studio && part.kind==='mesh'){
+      const pickingThis = activePickMode === 'append-mesh';
+      const addMesh=el('button','l2d-btn sm'+(pickingThis?' primary':''),pickingThis?t('✓ 完成点选','✓ Done'):t('＋ 增减网格','＋ Toggle meshes'));
+      addMesh.type='button';addMesh.disabled=!canEdit();
+      addMesh.onclick=()=>pickingThis?(activePickMode='',studio.setPickTool(null),paintTargets(),paintResources()):left._startMeshPick?.(part);
+      ops.append(addMesh);
+    }
+    if(studio && part.kind==='box'){
+      const redraw=el('button','l2d-btn sm',t('重新框选','Redraw box'));
+      redraw.type='button';redraw.disabled=!canEdit();
+      redraw.onclick=()=>left._startBoxDraw?.(part);
+      ops.append(redraw);
+    }
+    const delBtn=el('button','l2d-btn sm danger',part.kind==='hitArea'?t('清空此项','Reset'):t('删除部位','Delete part'));
+    delBtn.type='button';delBtn.disabled=!canEdit();
+    delBtn.onclick=()=>{
+      if(!canEdit())return;
+      if(part.kind==='hitArea'){
+        part.nameZh='';part.nameEn='';part.reportToCoo=false;part.pool=[];
+      }else{
+        touchParts=touchParts.filter(p=>p.id!==part.id);
+        interactionType='click';
+        studio?.highlightPart?.(null);
+      }
+      changed();paintTargets();paintResources(0);
+    };
+    ops.append(delBtn);
+    topBar.append(ops);
+
+    const fieldsRow=el('div','figure-part-fields');
+    const zhLabel=el('label','figure-part-field');
+    zhLabel.append(el('span','',t('传给 Coo 的部位含义','Meaning sent to Coo')));
+    const zhInput=el('input','l2d-input');
+    zhInput.dataset.partNameZh='true';
+    zhInput.maxLength=40;
+    zhInput.placeholder=t('如：右耳、呆毛、脸颊（留空不报）','e.g. Right ear, Cheek');
+    zhInput.setAttribute('aria-label',t('传给 Coo 的部位含义','Meaning sent to Coo'));
+    zhInput.value=part.nameZh||'';
+    zhInput.disabled=!canEdit();
+    zhLabel.append(zhInput);
+
+    const enLabel=el('label','figure-part-field');
+    enLabel.append(el('span','',t('英文名称（选填）','English name (optional)')));
+    const enInput=el('input','l2d-input');
+    enInput.dataset.partNameEn='true';
+    enInput.maxLength=60;
+    enInput.placeholder='e.g. Right ear';
+    enInput.setAttribute('aria-label',t('部位英文名称','Part English name'));
+    enInput.value=part.nameEn||'';
+    enInput.disabled=!canEdit();
+    enLabel.append(enInput);
+    fieldsRow.append(zhLabel,enLabel);
+
+    const reportRow=el('label','l2d-label-row figure-part-report-row');
+    const reportToggle=el('input','l2d-switch');
+    reportToggle.type='checkbox';
+    reportToggle.setAttribute('role','switch');
+    reportToggle.dataset.partReport='true';
+    const syncReportState=()=>{
+      const hasName=Boolean(zhInput.value.trim()||enInput.value.trim());
+      reportToggle.disabled=!canEdit()||!hasName;
+      reportToggle.checked=hasName&&Boolean(part.reportToCoo);
+    };
+    syncReportState();
+    zhInput.oninput=()=>{
+      const hadName=Boolean((part.nameZh||'').trim()||(part.nameEn||'').trim());
+      part.nameZh=zhInput.value;
+      const nowHasName=Boolean(zhInput.value.trim()||enInput.value.trim());
+      if(!hadName&&nowHasName)part.reportToCoo=true;
+      if(!nowHasName)part.reportToCoo=false;
+      syncReportState();changed();paintTargets();paintSelection();
+    };
+    enInput.oninput=()=>{
+      const hadName=Boolean((part.nameZh||'').trim()||(part.nameEn||'').trim());
+      part.nameEn=enInput.value;
+      const nowHasName=Boolean(zhInput.value.trim()||enInput.value.trim());
+      if(!hadName&&nowHasName)part.reportToCoo=true;
+      if(!nowHasName)part.reportToCoo=false;
+      syncReportState();changed();paintTargets();paintSelection();
+    };
+    reportToggle.onchange=()=>{
+      part.reportToCoo=reportToggle.checked&&Boolean(zhInput.value.trim()||enInput.value.trim());
+      changed();paintTargets();paintSelection();
+    };
+    reportRow.append(el('span','l2d-label',t('向 Coo 报告此部位（触发「碰在…上」）','Report this part to Coo on touch')),reportToggle);
+    let meshChipsRow = null;
+    if (part.kind === 'mesh' && Array.isArray(part.drawables) && part.drawables.length > 0) {
+      meshChipsRow = el('div', 'figure-mesh-chips');
+      for (const dId of part.drawables) {
+        const chip = el('span', 'figure-mesh-chip');
+        chip.append(el('span', '', dId));
+        if (part.drawables.length > 1) {
+          const rm = el('button', 'figure-mesh-chip-rm', '×');
+          rm.type = 'button';
+          rm.title = t('移除此网格', 'Remove mesh');
+          rm.disabled = !canEdit();
+          rm.onclick = () => {
+            part.drawables = part.drawables.filter(x => x !== dId);
+            studio?.highlightPart?.(part);
+            changed();paintTargets();paintResources();
+          };
+          chip.append(rm);
+        }
+        meshChipsRow.append(chip);
+      }
+    }
+    if (meshChipsRow) partConfigBox.append(topBar, meshChipsRow, fieldsRow, reportRow);
+    else partConfigBox.append(topBar, fieldsRow, reportRow);
+  }
   function paintInteractionResources(scroll){
+    const activePart=interactionType.startsWith('part:')?touchParts.find(p=>'part:'+p.id===interactionType):null;
+    renderPartConfig(activePart);
     const grab=interactionType==='grab';
     const fixed=grab&&grabReaction.mode==='fixed';
     const available=!grab||grabReaction.mode!=='native';
@@ -988,7 +1469,9 @@ async function openBindingEditor(ctx,method,args,onSaved,onClosed) {
     const words=available?playableWords(grab).filter(w=>label(w).toLocaleLowerCase().includes(q)||w.includes(q)):[];
     grabModes.hidden=!grab;
     for(const button of grabModes.children)button.setAttribute('aria-pressed',String(button.dataset.grabMode===grabReaction.mode));
-    resourceTitle.textContent=grab?t('拎起反应','Grab reaction'):t('单击播放池','Click pool');
+    resourceTitle.textContent=activePart
+      ? t('部位设置与单击反应','Part meaning & click pool')
+      : grab?t('拎起反应','Grab reaction'):t('单击播放池','Click pool');
     resourceTitle.title=resourceTitle.textContent;
     resourceCount.textContent=available?t(words.length+' 项',words.length+' items'):'';
     search.hidden=!available;
@@ -997,7 +1480,7 @@ async function openBindingEditor(ctx,method,args,onSaved,onClosed) {
       const current=bindings.find(b=>b.word===w);
       const item=data.resources.find(r=>r.id===current?.resource);
       const audition=interactionWord===w;
-      const selected=grab?(fixed?grabReaction.word===w:grabReaction.pool.includes(w)):clickPool.has(w);
+      const selected=activePart?activePart.pool.includes(w):grab?(fixed?grabReaction.word===w:grabReaction.pool.includes(w)):clickPool.has(w);
       const meta=item?.kind==='motion'?t('已绑动作','Bound motion')
         : item&&current.overlays?.length?t((current.overlays.length+1)+' 项组合',(current.overlays.length+1)+' effects')
         : item?t('已绑表情','Bound expression')
@@ -1025,7 +1508,9 @@ async function openBindingEditor(ctx,method,args,onSaved,onClosed) {
       check.setAttribute('aria-label',(fixed?t('指定 ','Set '):t('加入播放池 ','Add to pool '))+label(w));
       check.onchange=()=>{
         if(!canEdit())return;
-        if(fixed)grabReaction.word=w;
+        if(activePart){
+          activePart.pool=check.checked?[...new Set([...activePart.pool,w])]:activePart.pool.filter(word=>word!==w);
+        } else if(fixed)grabReaction.word=w;
         else if(grab)grabReaction.pool=check.checked?[...grabReaction.pool,w]:grabReaction.pool.filter(word=>word!==w);
         else if(check.checked)clickPool.add(w);
         else clickPool.delete(w);
@@ -1044,7 +1529,7 @@ async function openBindingEditor(ctx,method,args,onSaved,onClosed) {
   const paintResources=(scroll=list.scrollTop)=>{
     list.replaceChildren();
     if(page==='interaction'){paintInteractionResources(scroll);return;}
-    grabModes.hidden=true;search.hidden=false;
+    partConfigBox.hidden=true;grabModes.hidden=true;search.hidden=false;
     list.setAttribute('aria-label',t('原生资源列表','Native resource list'));
     const q=search.value.trim().toLocaleLowerCase(),ids=currentIds();
     const saved = (data.bindings || []).find(item => item.word === word);
@@ -1241,6 +1726,90 @@ async function openBindingEditor(ctx,method,args,onSaved,onClosed) {
     };
     options.append(add);
     left.append(options);
+
+    const activeGroups = groups.filter(g => g.options.length > 0);
+    const presetSec = el('section', 'l2d-wardrobe-presets');
+    presetSec.setAttribute('aria-label', t('套装预设', 'Outfit presets'));
+    presetSec.append(el('h3', 'l2d-wardrobe-heading', t('套装预设（一键换整套）', 'Outfit presets')));
+    if (!activeGroups.length) {
+      presetSec.append(el('p', 'l2d-bind-note', t('先为上方任意分组添加选项，即可将多栏装扮组合存为套装预设。', 'Add options to at least one group above to save multi-slot outfit presets.')));
+    } else {
+      for (const pr of presets) {
+        const matchesCurrent = activeGroups.every(g => (picks[g.id] || 'default') === (pr.pick?.[g.id] || 'default'));
+        const row = el('div', 'l2d-preset-row' + (matchesCurrent ? ' is-active' : ''));
+        const applyBtn = el('button', 'l2d-bind-target l2d-preset-apply' + (matchesCurrent ? ' selected' : ''));
+        applyBtn.type = 'button';
+        applyBtn.disabled = !canEdit();
+        applyBtn.dataset.presetId = pr.id;
+        applyBtn.append(
+          el('span', 'l2d-wardrobe-option-name', pr.nameZh || pr.nameEn || pr.id),
+          ...(matchesCurrent ? [el('small', 'l2d-wardrobe-preview-label', t('当前搭配', 'Active'))] : []),
+        );
+        applyBtn.onclick = () => {
+          if (!canEdit()) return;
+          for (const g of groups) {
+            picks[g.id] = g.options.some(o => o.id === pr.pick?.[g.id]) ? pr.pick[g.id] : 'default';
+          }
+          if (group) selectWardrobeOption(group, picks[group.id] || 'default');
+          refreshWardrobe();
+        };
+        const updateBtn = el('button', 'l2d-btn quiet sm l2d-preset-update', '↻');
+        updateBtn.type = 'button';
+        updateBtn.title = t('将当前预览搭配覆盖保存到此预设', 'Overwrite preset with current outfit');
+        updateBtn.disabled = !canEdit() || matchesCurrent;
+        updateBtn.onclick = () => {
+          if (!canEdit()) return;
+          pr.pick = Object.fromEntries(activeGroups.map(g => [g.id, picks[g.id] || 'default']));
+          changed();
+          refreshWardrobe();
+        };
+        const delPr = el('button', 'l2d-preset-del', '×');
+        delPr.type = 'button';
+        delPr.title = t('删除套装预设', 'Delete preset');
+        delPr.disabled = !canEdit();
+        delPr.onclick = () => {
+          if (!canEdit()) return;
+          presets = presets.filter(x => x.id !== pr.id);
+          changed();
+          refreshWardrobe();
+        };
+        row.append(applyBtn, updateBtn, delPr);
+        presetSec.append(row);
+      }
+      const addRow = el('div', 'l2d-preset-add-row');
+      const pInput = el('input', 'l2d-input');
+      pInput.maxLength = 36;
+      pInput.placeholder = t('套装名（如：常服）', 'Preset name');
+      pInput.setAttribute('aria-label', t('新套装预设名称', 'New preset name'));
+      pInput.value = presetNameDraft;
+      pInput.disabled = !canEdit() || presets.length >= 24;
+      const savePrBtn = el('button', 'l2d-btn sm primary', t('＋ 存预设', '＋ Save'));
+      savePrBtn.type = 'button';
+      savePrBtn.dataset.presetSave = 'true';
+      const syncSavePr = () => { savePrBtn.disabled = !canEdit() || !pInput.value.trim() || presets.length >= 24; };
+      syncSavePr();
+      pInput.oninput = () => { presetNameDraft = pInput.value; syncSavePr(); };
+      savePrBtn.onclick = () => {
+        const nm = pInput.value.trim();
+        if (!nm || !canEdit() || presets.length >= 24) return;
+        let pid = 'preset-' + (presets.length + 1);
+        const existing = new Set(presets.map(x => x.id));
+        let seq = 2;
+        while (existing.has(pid)) pid = `preset-${presets.length + seq++}`;
+        presets.push({
+          id: pid,
+          nameZh: nm,
+          nameEn: nm,
+          pick: Object.fromEntries(activeGroups.map(g => [g.id, picks[g.id] || 'default'])),
+        });
+        presetNameDraft = '';
+        changed();
+        refreshWardrobe();
+      };
+      addRow.append(pInput, savePrBtn);
+      presetSec.append(addRow);
+    }
+    left.append(presetSec);
   }
   function paintWardrobeSelection(){
     binding.replaceChildren();const g=groups.find(g=>g.id===groupId);paintSummary();
@@ -1304,7 +1873,9 @@ async function openBindingEditor(ctx,method,args,onSaved,onClosed) {
     if(!canEdit()||discardPrompt)return;
     if(page==='wardrobe'){picks={};resource=null;optionId='default';optionNameDraft=null;refreshWardrobe();return;}
     if(page==='interaction'){
-      if(interactionType==='click')clickPool.clear();
+      const activePart=interactionType.startsWith('part:')?touchParts.find(p=>'part:'+p.id===interactionType):null;
+      if(activePart)activePart.pool=[];
+      else if(interactionType==='click')clickPool.clear();
       else if(grabReaction.mode==='fixed')delete grabReaction.word;
       else grabReaction.pool=[];
       changed();paintTargets();paintResources();return;
@@ -1379,7 +1950,16 @@ async function openBindingEditor(ctx,method,args,onSaved,onClosed) {
     if(gallery.getAttribute('aria-busy')==='true')retry.hidden=false;
     stopPreviewUpdates();saveSequence++;saving=true;saveStage=-1;syncControls();paintSelection();hint.textContent=t('保存并打包…','Saving & packing…');skipImages.focus();
     try{
-      const request=ctx.invoke('manualSave',[data.token,structuredClone(bindings),structuredClone(groups),[...disabledWords].sort(),[...clickPool].sort(),grabReaction]);
+      const playableSet=new Set(playableWords());
+      const partsPayload=activeSavedTouchParts(playableSet);
+      const hasPartsArg=partsPayload.length>0||(data.touchParts&&data.touchParts.length>0);
+      const hasPresetsArg=presets.length>0||(data.presets&&data.presets.length>0);
+      const saveArgs=[
+        data.token,structuredClone(bindings),structuredClone(groups),[...disabledWords].sort(),[...clickPool].sort(),grabReaction,
+        ...(hasPartsArg||hasPresetsArg?[partsPayload]:[]),
+        ...(hasPresetsArg?[structuredClone(presets)]:[]),
+      ];
+      const request=ctx.invoke('manualSave',saveArgs);
       void pollSaveProgress(saveSequence);
       const result=await request;dirty=false;release();
       const saved=t('绑定已保存，可从卡片安装','Bindings saved. Install from the pack card.');
@@ -1401,9 +1981,28 @@ async function openBindingEditor(ctx,method,args,onSaved,onClosed) {
     data.wardrobe=fixedWardrobeGroups(data.wardrobe||[]).map((g,i)=>({...g,...(i>=3?{custom:true}:{})}));
     bindings=structuredClone(data.draft?.bindings??data.bindings??[]);
     groups=structuredClone(data.draft?.wardrobe??data.wardrobe);
+    presets=structuredClone(data.draft?.presets??data.presets??[]);
     disabledWords=new Set(data.draft?.disabledWords??data.disabledWords??[]);
     clickPool=new Set(data.draft?.clickPool??data.clickPool??[]);
     grabReaction=structuredClone(data.draft?.grabReaction??data.grabReaction??{mode:'native',pool:[]});
+    const rawSavedParts=structuredClone(data.draft?.touchParts??data.touchParts??[]);
+    const savedByArea=new Map(rawSavedParts.filter(p=>p?.kind==='hitArea').map(p=>[p.areaName,p]));
+    const mergedParts=[];
+    for(const [idx,area] of (data.hitAreas||[]).entries()){
+      const existing=savedByArea.get(area.areaName);
+      if(existing){mergedParts.push({...existing,pool:[...(existing.pool||[])]});savedByArea.delete(area.areaName);}
+      else{
+        let pid=manualPartId(area.areaName,idx);
+        const used=new Set(mergedParts.map(p=>p.id));
+        let n=2;while(used.has(pid)){pid=manualPartId(area.areaName+'_'+n++,idx);}
+        mergedParts.push({id:pid,kind:'hitArea',areaName:area.areaName,rawName:area.areaName,nameZh:'',nameEn:'',reportToCoo:false,pool:[]});
+      }
+    }
+    for(const p of rawSavedParts){
+      if(p?.kind==='hitArea'&&!savedByArea.has(p.areaName))continue;
+      mergedParts.push({...p,pool:[...(p.pool||[])]});
+    }
+    touchParts=mergedParts;
     changed();heading.querySelector('.l2d-modal-sub').textContent=data.title;paintTargets();paintResources();
     if(data.truncated||data.warnings?.length)right.prepend(el('p','l2d-bind-empty',t('部分资源未能读取，列表可能不完整','Some resources could not be read; the list may be incomplete')));
     if(data.truncated)hint.textContent=t('资源扫描不完整，请核对模型内容','Resource scan is incomplete; check the model');
@@ -3287,6 +3886,11 @@ function mountWorkbenchImport({ ctx, t, chooseFolder, chooseZip, folderInput, zi
 
 function mountWorkbenchLibrary({grid, search, sort, countLabel, clearAll, el, t, zh, readState, actions}) {
   const doc = grid.ownerDocument;
+  const bongoModeNames = {
+    standard: ['键鼠', 'Mouse+KB'],
+    keyboard: ['键盘', 'Keyboard'],
+    gamepad: ['手柄', 'Gamepad'],
+  };
   function renderGrid() {
     const {state, initialized, startupFailed, editingId} = readState();
     grid.replaceChildren();
@@ -3349,7 +3953,9 @@ function mountWorkbenchLibrary({grid, search, sort, countLabel, clearAll, el, t,
       titleEl.title = b.id;
       info.appendChild(titleEl);
       const metaRow = el('div', 'l2d-card-meta');
-      const metadata = `${(b.bytes / 1048576).toFixed(1)} MB · ${clock(b.at)}`;
+      const modePair = b.kind === 'bongocat' && b.bongoMode ? bongoModeNames[b.bongoMode] : null;
+      const modePrefix = modePair ? `${zh ? modePair[0] : modePair[1]} · ` : '';
+      const metadata = `${modePrefix}${(b.bytes / 1048576).toFixed(1)} MB · ${clock(b.at)}`;
       const meta = el('span', 'meta', metadata);
       meta.title = metadata;
       metaRow.append(meta);
@@ -3373,14 +3979,17 @@ function mountWorkbenchLibrary({grid, search, sort, countLabel, clearAll, el, t,
       cardActions.appendChild(install);
 
       const row = el('div', 'row');
-      const edit = el('button', 'l2d-btn sm l2d-card-edit', t('编辑', 'Edit'));
-      edit.title = t('编辑名称、简介和取景', 'Edit name, description and framing');
+      const edit = el('button', 'l2d-btn sm l2d-card-edit', b.kind === 'bongocat' ? t('管理', 'Manage') : t('编辑', 'Edit'));
+      edit.title = b.kind === 'bongocat'
+        ? t('管理 BongoCat 挂件位置、镜像跟随与原生动作', 'Manage BongoCat widget placement, mirror and native actions')
+        : t('编辑名称、简介、贴靠和取景', 'Edit name, description, docking and framing');
       edit.setAttribute('aria-description', edit.title);
       edit.addEventListener('click', () => { if (!state.busy) actions.edit(b, '.l2d-card-edit'); });
+
       const del = el('button', 'l2d-btn sm danger', t('删除', 'Delete'));
       del.addEventListener('click', () => actions.remove(b.id));
       del.classList.add('quiet');
-      if (b.manualAvailable) {
+      if (b.manualAvailable && b.kind !== 'bongocat') {
         const bind = el('button','l2d-btn sm l2d-card-binding');
         bind.type = 'button';
         bind.dataset.buildId = b.id;
@@ -3389,7 +3998,7 @@ function mountWorkbenchLibrary({grid, search, sort, countLabel, clearAll, el, t,
         bind.append(el('span','l2d-card-binding-label'), spinner);
         actions.paintBinding(bind);
         bind.addEventListener('click', () => actions.bind(b.id));
-        row.append(bind);
+        row.prepend(bind);
       }
       row.append(edit, del);
       cardActions.appendChild(row);
@@ -3461,6 +4070,486 @@ function createWorkbenchPopups({ctx, shell, el, t, resultButton, resultBody, res
   const openResults = (returnFocus = resultButton) =>
     showPopup(t('进展与结果', 'Progress & results'), resultBody, {variant:'l2d-result-popup', returnFocus});
   return {show:showPopup, openCover, openResults, reportResult, isOpen:() => current !== null, dispose:() => current?.dispose()};
+}
+
+/**
+ * BongoCat 专属原生管理弹窗。
+ * 通过 scripts/build-webui.mjs 与 client.js 同作用域拼接，复用与人形编辑弹窗一致的分页、栅格与交互规范。
+ */
+
+async function openBongoManagerDialog({
+  ctx, doc, el, t, zh, build, accessibleModal, setBusy, onSaved, onCloseModal,
+}) {
+  const d = await ctx.invoke('bongoDetail', [build.id]).catch(() => null);
+  if (!d) {
+    ctx.ui.toast(t('读取 BongoCat 配置失败', 'Could not read BongoCat configuration'), 'bad');
+    return null;
+  }
+
+  const modal = el('dialog', 'l2d-modal l2d-profile-modal l2d-bongo-modal');
+  accessibleModal(modal, t('管理 BongoCat', 'Manage BongoCat'));
+  const card = el('div', 'l2d-modal-card');
+
+  const head = el('div', 'l2d-modal-head');
+  const heading = el('div', 'l2d-modal-heading');
+  const modeBadge = d.modeLabelZh ? ` · ${d.modeLabelZh}` : '';
+  const mverTag = d.isMver ? t(' · Mver 转换', ' · Mver') : '';
+  heading.append(
+    el('div', 'l2d-modal-title', t(`管理 BongoCat${modeBadge}${mverTag}`, `Manage BongoCat${mverTag}`)),
+    el('div', 'l2d-modal-sub', (zh ? d.nameZh || d.nameEn : d.nameEn || d.nameZh) || build.id),
+  );
+  const closeBtn = el('button', 'l2d-btn quiet l2d-modal-close', '×');
+  closeBtn.type = 'button';
+  closeBtn.setAttribute('aria-label', t('关闭管理', 'Close manager'));
+  head.append(heading, closeBtn);
+  card.append(head);
+
+  const settings = structuredClone(d.settings);
+  const clickSet = new Set(settings.clickPool || []);
+  const motionItems = structuredClone(d.actions?.motions ?? []);
+  const exprItems = structuredClone(d.actions?.expressions ?? []);
+
+  // ---------------- Tab 1: 资料与位置 ----------------
+  const placePane = el('div', 'l2d-edit-info');
+  const idBox = el('div', 'l2d-profile-identity');
+
+  const nameWrap = el('div', 'l2d-field');
+  const nameLabel = el('label', 'l2d-label', t('名字', 'Name'));
+  const nameInput = doc.createElement('input');
+  nameInput.id = 'l2d-bongo-name';
+  nameLabel.htmlFor = nameInput.id;
+  nameInput.className = 'l2d-input';
+  nameInput.maxLength = 120;
+  nameInput.value = (zh ? d.nameZh || d.nameEn : d.nameEn || d.nameZh) || '';
+  nameWrap.append(nameLabel, nameInput);
+
+  const aboutWrap = el('div', 'l2d-field');
+  const aboutLabel = el('label', 'l2d-label', t('一句话', 'About'));
+  const aboutInput = doc.createElement('textarea');
+  aboutInput.id = 'l2d-bongo-about';
+  aboutLabel.htmlFor = aboutInput.id;
+  aboutInput.className = 'l2d-input';
+  aboutInput.rows = 2;
+  aboutInput.maxLength = 1000;
+  aboutInput.value = (zh ? d.aboutZh ?? d.aboutEn : d.aboutEn ?? d.aboutZh) || '';
+  aboutWrap.append(aboutLabel, aboutInput);
+
+  idBox.append(nameWrap, aboutWrap);
+  placePane.append(idBox);
+
+  const placeSec = el('section', 'l2d-profile-section l2d-profile-placement');
+  const pField = el('fieldset', 'l2d-effect-sizes l2d-placement-mode');
+  const pChoices = el('div', 'l2d-effect-size-choices');
+  const pHelp = el('p', 'l2d-hint');
+  pHelp.id = 'l2d-bongo-placement-help';
+  pField.setAttribute('aria-describedby', pHelp.id);
+  for (const [val, label, detail] of [
+    ['pin', t('定点挂件', 'Pinned spot'), t('拖到屏幕任意位置松手即稳稳停住（桌搭推荐）。', 'Stays wherever you place it on screen (recommended).')],
+    ['floor', t('贴底边', 'Screen bottom'), t('在空白处松手自动贴回屏幕任务栏底边。', 'Rests along the bottom edge of the screen.')],
+    ['free', t('自由高度', 'Free height'), t('支持停留在任意高度，并可叠加窗口与屏幕边缘磁吸。', 'Rests at any screen height with optional edge docking.')],
+  ]) {
+    const opt = el('label', 'l2d-effect-size-choice');
+    const r = el('input', 'l2d-effect-radio');
+    r.type = 'radio';
+    r.name = 'bongo-placement';
+    r.value = val;
+    r.checked = settings.placement === val;
+    if (r.checked) pHelp.textContent = detail;
+    r.onchange = () => {
+      if (r.checked) {
+        settings.placement = val;
+        pHelp.textContent = detail;
+      }
+    };
+    opt.append(r, el('span', '', label));
+    pChoices.append(opt);
+  }
+  pField.append(el('legend', '', t('挂件落点模式', 'Widget placement')), pChoices, pHelp);
+
+  const snapField = el('div', 'l2d-field l2d-window-snap-field');
+  const snapRow1 = el('label', 'l2d-label-row');
+  const winTopSw = el('input', 'l2d-switch');
+  winTopSw.type = 'checkbox';
+  winTopSw.setAttribute('role', 'switch');
+  winTopSw.checked = Boolean(settings.snapEdges?.windowTop);
+  snapRow1.append(el('span', 'l2d-label', t('窗口顶沿贴靠（可吸附其他软件上沿）', 'Snap to window top edges')), winTopSw);
+
+  const snapRow2 = el('label', 'l2d-label-row');
+  const sideSw = el('input', 'l2d-switch');
+  sideSw.type = 'checkbox';
+  sideSw.setAttribute('role', 'switch');
+  sideSw.checked = Boolean(settings.snapEdges?.screenSides);
+  snapRow2.append(el('span', 'l2d-label', t('屏幕左右侧边贴靠', 'Snap to left/right screen sides')), sideSw);
+
+  const poseWrap = el('div', 'l2d-field l2d-snap-pose-inline');
+  const poseLabel = el('label', 'l2d-label', t('贴靠停驻姿态（可选）', 'Optional docked pose'));
+  const poseSelect = el('select', 'l2d-input');
+  poseLabel.htmlFor = 'l2d-bongo-snap-pose';
+  poseSelect.id = 'l2d-bongo-snap-pose';
+
+  const syncPoseEnabled = () => {
+    poseSelect.disabled = !winTopSw.checked && !sideSw.checked;
+  };
+  winTopSw.onchange = () => { settings.snapEdges.windowTop = winTopSw.checked; syncPoseEnabled(); };
+  sideSw.onchange = () => { settings.snapEdges.screenSides = sideSw.checked; syncPoseEnabled(); };
+
+  const refreshPoseOptions = () => {
+    const cur = settings.snapPose || '';
+    poseSelect.replaceChildren();
+    const defOpt = el('option', '', t('保持常态（不改变表情或动作）', 'Keep normal state'));
+    defOpt.value = '';
+    poseSelect.append(defOpt);
+    for (const item of [...exprItems, ...motionItems]) {
+      const o = el('option', '', `${item.labelZh || item.name} (${item.id.startsWith('bongo-e-') ? t('表情', 'Expr') : t('动作', 'Motion')})`);
+      o.value = item.id;
+      poseSelect.append(o);
+    }
+    poseSelect.value = [...poseSelect.options].some((o) => o.value === cur) ? cur : '';
+    settings.snapPose = poseSelect.value;
+    syncPoseEnabled();
+  };
+  refreshPoseOptions();
+  poseSelect.onchange = () => { settings.snapPose = poseSelect.value; };
+  poseWrap.append(poseLabel, poseSelect);
+
+  snapField.append(
+    snapRow1,
+    snapRow2,
+    poseWrap,
+    el('p', 'l2d-hint', t('仅开启窗口顶沿贴靠时才声明窗口坐标权限；全屏截图遮罩出现时自动稳住位置不跳动。', 'Window coordinates are requested only when window-top docking is enabled.')),
+  );
+
+  const scaleWrap = el('div', 'l2d-field');
+  const scaleTop = el('div', 'l2d-label-row');
+  const scaleLbl = el('label', 'l2d-label', t('挂件显示比例', 'Widget scale'));
+  scaleLbl.htmlFor = 'l2d-bongo-scale';
+  const scaleOut = el('output', 'l2d-out', `${Math.round((settings.scale ?? 1) * 100)}%`);
+  scaleTop.append(scaleLbl, scaleOut);
+  const scaleRange = el('input', 'l2d-range');
+  scaleRange.id = 'l2d-bongo-scale';
+  scaleRange.type = 'range';
+  scaleRange.min = '50';
+  scaleRange.max = '200';
+  scaleRange.step = '5';
+  scaleRange.value = String(Math.round((settings.scale ?? 1) * 100));
+  scaleRange.oninput = () => {
+    settings.scale = Number(scaleRange.value) / 100;
+    scaleOut.textContent = `${scaleRange.value}%`;
+  };
+  scaleWrap.append(scaleTop, scaleRange);
+
+  placeSec.append(pField, snapField, scaleWrap);
+  placePane.append(placeSec);
+
+  // ---------------- Tab 2: 键鼠与运行 ----------------
+  const trackPane = el('div', 'l2d-edit-info');
+  const trackSwitches = el('div', 'l2d-profile-switches');
+
+  const makeSwitch = (id, labelTxt, hintTxt, checked, onChange) => {
+    const field = el('div', 'l2d-field');
+    const row = el('label', 'l2d-label-row');
+    const sw = el('input', 'l2d-switch');
+    sw.id = id;
+    sw.type = 'checkbox';
+    sw.setAttribute('role', 'switch');
+    sw.checked = Boolean(checked);
+    sw.onchange = () => onChange(sw.checked);
+    row.append(el('span', 'l2d-label', labelTxt), sw);
+    field.append(row);
+    if (hintTxt) field.append(el('p', 'l2d-hint', hintTxt));
+    return field;
+  };
+
+  trackSwitches.append(
+    makeSwitch(
+      'l2d-bongo-mirror',
+      t('画面水平镜像', 'Flip widget horizontally'),
+      t('翻转猫咪与桌垫朝向（适合摆在屏幕左/右角落朝内构图；鼠标跟手方向会自动同步补偿）。', 'Flips the scene horizontally and automatically compensates cursor direction.'),
+      settings.mirror,
+      (v) => { settings.mirror = v; },
+    ),
+    makeSwitch(
+      'l2d-bongo-mouse-mirror-x',
+      t('反转鼠标左右（面对面模式）', 'Invert horizontal cursor (face-to-face mode)'),
+      t('默认同向跟手（鼠标往右移，猫爪与视线往画面右移）；开启后改为原版直播「面对面」反向移动。', 'By default the paw and gaze move in the same screen direction as your cursor; turn on for face-to-face opposite mode.'),
+      settings.mouseMirrorX,
+      (v) => { settings.mouseMirrorX = v; },
+    ),
+    makeSwitch(
+      'l2d-bongo-mouse-mirror-y',
+      t('反转鼠标上下', 'Invert vertical cursor'),
+      t('默认鼠标往上移时猫爪往上移；若个别模型纵轴相反可开启修正。', 'Inverts vertical mouse tracking if a custom model has reversed Y rigging.'),
+      settings.mouseMirrorY,
+      (v) => { settings.mouseMirrorY = v; },
+    ),
+    makeSwitch(
+      'l2d-bongo-ignore-pointer',
+      t('暂停鼠标跟随', 'Pause mouse tracking'),
+      t('开启后猫爪与视线保持默认静止姿态，不再跟随鼠标移动。', 'Keeps paws and gaze at rest instead of following the cursor.'),
+      settings.ignorePointer,
+      (v) => { settings.ignorePointer = v; },
+    ),
+    makeSwitch(
+      'l2d-bongo-work-typing',
+      t('Coo 工作时自动敲键联动', 'Auto-type while Coo is working'),
+      t('Coo 沙箱不采集系统全局键盘；开启后在 Coo 思考或执行任务时自动驱动键帽与双爪敲击。', 'Animates paws and key overlays rhythmically while Coo is thinking or working.'),
+      settings.workTyping,
+      (v) => { settings.workTyping = v; },
+    ),
+    makeSwitch(
+      'l2d-bongo-idle-throttle',
+      t('空闲低功耗自动降帧', 'Low-power idle FPS throttling'),
+      t('无动作与指针移动超过 45 秒后自动降至 15 FPS 省电，移动鼠标首帧立即恢复 60 FPS。', 'Drops to 15 FPS after 45s quiet and wakes to 60 FPS immediately on cursor movement.'),
+      settings.idleThrottle,
+      (v) => { settings.idleThrottle = v; },
+    ),
+  );
+
+  const randWrap = el('div', 'l2d-field');
+  randWrap.append(el('label', 'l2d-label', t('定时随机闲置行为', 'Timed random idle behavior')));
+  const randRow = el('div', 'l2d-inline-controls');
+  const randSelect = el('select', 'l2d-input');
+  randSelect.setAttribute('aria-label', t('定时随机闲置行为', 'Timed random idle behavior'));
+  for (const [val, txt] of [
+    ['off', t('关闭', 'Off')],
+    ['expressions', t('随机切换原生表情', 'Random expressions')],
+    ['motions', t('随机播放原生动作', 'Random motions')],
+    ['both', t('随机表情或动作', 'Expressions & motions')],
+  ]) {
+    const o = el('option', '', txt);
+    o.value = val;
+    randSelect.append(o);
+  }
+  randSelect.value = settings.randomBehavior?.mode || 'off';
+  const randSecInput = el('input', 'l2d-input l2d-num-short');
+  randSecInput.type = 'number';
+  randSecInput.min = '5';
+  randSecInput.max = '600';
+  randSecInput.setAttribute('aria-label', t('随机间隔秒数', 'Interval in seconds'));
+  randSecInput.value = String(settings.randomBehavior?.intervalSec ?? 30);
+  randSecInput.disabled = randSelect.value === 'off';
+  randSelect.onchange = () => {
+    settings.randomBehavior.mode = randSelect.value;
+    randSecInput.disabled = randSelect.value === 'off';
+  };
+  randSecInput.oninput = () => {
+    const v = Number(randSecInput.value);
+    if (Number.isFinite(v)) settings.randomBehavior.intervalSec = Math.min(600, Math.max(5, Math.round(v)));
+  };
+  randRow.append(randSelect, randSecInput, el('span', 'l2d-hint', t('秒/次', 'sec')));
+  randWrap.append(randRow);
+  trackSwitches.append(randWrap);
+  trackPane.append(trackSwitches);
+
+  // ---------------- Tab 3: 原生动作 ----------------
+  const actionsPane = el('div', 'l2d-edit-info');
+  const keySummary = el('div', 'l2d-bongo-meta-bar');
+  keySummary.append(
+    el('span', 'l2d-bongo-meta-pill', `${d.modeLabelZh || '标准键鼠'}`),
+    el('span', 'l2d-hint', t(
+      `左爪键位 ${d.keyCounts.left} 张 · 右爪键位 ${d.keyCounts.right} 张${d.hasBackground ? ' · 含原版桌垫背景' : ''}`,
+      `Left keys ${d.keyCounts.left} · Right keys ${d.keyCounts.right}`,
+    )),
+  );
+  actionsPane.append(keySummary);
+
+  if (!exprItems.length && !motionItems.length) {
+    actionsPane.append(el('p', 'l2d-bind-empty', t(
+      '这款 BongoCat 模型仅包含实时鼠标与双爪参数，未附带额外的 .exp3.json 表情或 .motion3.json 动作文件；轻点猫咪会自动触发拍爪反馈。',
+      'This BongoCat model contains real-time mouse/paw parameters without extra .exp3.json or .motion3.json files.',
+    )));
+  } else {
+    const renderActionSection = (titleText, items, isExpr) => {
+      if (!items.length) return;
+      const sec = el('section', 'l2d-profile-section');
+      sec.append(el('h4', 'l2d-profile-heading', `${titleText} (${items.length})`));
+      const table = el('div', 'l2d-bongo-action-list');
+      for (const item of items) {
+        const row = el('div', 'l2d-bongo-action-row');
+        const nameField = el('input', 'l2d-input l2d-bongo-name-input');
+        nameField.value = item.labelZh || item.name || item.id;
+        nameField.maxLength = 28;
+        nameField.placeholder = item.name || item.id;
+        nameField.title = `${item.file} (${item.seconds || 1.5}s)`;
+        nameField.oninput = () => {
+          item.labelZh = nameField.value;
+          refreshPoseOptions();
+        };
+
+        const toggles = el('div', 'l2d-bongo-action-toggles');
+        const makeCheck = (lbl, initChecked, onToggle) => {
+          const lb = el('label', 'l2d-bongo-chip-toggle');
+          const cb = el('input');
+          cb.type = 'checkbox';
+          cb.checked = initChecked;
+          cb.onchange = () => onToggle(cb.checked);
+          lb.append(cb, el('span', '', lbl));
+          return lb;
+        };
+
+        toggles.append(
+          makeCheck(t('开放给 Coo', 'Expose to Coo'), item.expose !== false, (v) => { item.expose = v; }),
+          makeCheck(t('单击触发', 'On click'), clickSet.has(item.id), (v) => {
+            if (v) clickSet.add(item.id);
+            else clickSet.delete(item.id);
+          }),
+        );
+        if (isExpr) {
+          toggles.append(
+            makeCheck(t('装扮常驻', 'Dress up'), Boolean(item.wardrobe), (v) => { item.wardrobe = v; }),
+          );
+        }
+        row.append(nameField, toggles);
+        table.append(row);
+      }
+      sec.append(table);
+      actionsPane.append(sec);
+    };
+    renderActionSection(t('原生表情 (.exp3.json)', 'Native expressions'), exprItems, true);
+    renderActionSection(t('原生动作 (.motion3.json，单遍防死循环)', 'Native motions'), motionItems, false);
+  }
+
+  // ---------------- Tabs & Footer ----------------
+  const editTabs = el('div', 'l2d-edit-tabs');
+  editTabs.setAttribute('role', 'tablist');
+  editTabs.setAttribute('aria-label', t('BongoCat 管理分页', 'BongoCat manager tabs'));
+  const editScroll = el('div', 'l2d-edit-scroll');
+  const totalActions = exprItems.length + motionItems.length;
+  const tabDefs = [
+    [t('资料与位置', 'Details & placement'), placePane],
+    [t('键鼠与运行', 'Input & runtime'), trackPane],
+    [t(`原生动作 (${totalActions})`, `Native actions (${totalActions})`), actionsPane],
+  ];
+  let selectedIdx = -1;
+  let saving = false;
+
+  const tabBtns = tabDefs.map(([lbl, pane], idx) => {
+    const b = el('button', 'l2d-btn quiet sm', lbl);
+    b.type = 'button';
+    b.id = `l2d-bongo-tab-${idx}`;
+    b.setAttribute('role', 'tab');
+    pane.id = `l2d-bongo-pane-${idx}`;
+    b.setAttribute('aria-controls', pane.id);
+    pane.setAttribute('role', 'tabpanel');
+    pane.setAttribute('aria-labelledby', b.id);
+    b.onclick = () => selectTab(idx);
+    return b;
+  });
+
+  function selectTab(idx) {
+    if (idx === selectedIdx || saving) return;
+    selectedIdx = idx;
+    tabBtns.forEach((b, i) => {
+      const on = i === idx;
+      b.tabIndex = on ? 0 : -1;
+      b.setAttribute('aria-selected', String(on));
+      tabDefs[i][1].hidden = !on;
+    });
+    editScroll.scrollTop = 0;
+  }
+
+  editTabs.addEventListener('keydown', (event) => {
+    const last = tabBtns.length - 1;
+    const move = {
+      ArrowLeft: (selectedIdx + last) % tabBtns.length,
+      ArrowRight: (selectedIdx + 1) % tabBtns.length,
+      Home: 0,
+      End: last,
+    }[event.key];
+    if (move === undefined) return;
+    event.preventDefault();
+    selectTab(move);
+    tabBtns[move].focus();
+  });
+
+  editTabs.append(...tabBtns);
+  editScroll.append(placePane, trackPane, actionsPane);
+  selectTab(0);
+  card.append(editTabs, editScroll);
+
+  const footHint = el('div', 'l2d-hint', t(
+    '保存到模型包。重新安装后，若桌面正在穿戴这只形象，先换另一只再换回来即可生效。',
+    'Save to the pack and reinstall. If currently worn, switch to another figure and back.',
+  ));
+  const actionsBar = el('div', 'l2d-modal-actions');
+  const errEl = el('p', 'l2d-edit-feedback has-error');
+  errEl.setAttribute('role', 'status');
+  const cancelBtn = el('button', 'l2d-btn', t('取消', 'Cancel'));
+  cancelBtn.type = 'button';
+  const saveBtn = el('button', 'l2d-btn primary', t('保存', 'Save'));
+  saveBtn.type = 'button';
+  actionsBar.append(errEl, cancelBtn, saveBtn);
+  card.append(footHint, actionsBar);
+  modal.append(card);
+
+  const snapshot = () => JSON.stringify([
+    nameInput.value, aboutInput.value, settings, [...clickSet].sort(), exprItems, motionItems,
+  ]);
+  const initialSnap = snapshot();
+
+  closeBtn.onclick = cancelBtn.onclick = () => {
+    if (!saving) onCloseModal();
+  };
+  modal.addEventListener('cancel', (e) => {
+    if (saving) e.preventDefault();
+  });
+  modal.addEventListener('click', (e) => {
+    if (saving || e.target !== modal) return;
+    // Guard against Chromium native <select> option clicks whose target===modal with (0,0) or in-dialog coords.
+    const bounds = modal.getBoundingClientRect();
+    if (bounds.width > 0 && bounds.height > 0 && (
+      e.clientX < bounds.left || e.clientX > bounds.right || e.clientY < bounds.top || e.clientY > bounds.bottom
+    )) {
+      onCloseModal();
+    }
+  });
+
+  saveBtn.onclick = async () => {
+    if (saving) return;
+    if (!nameInput.value.trim()) {
+      errEl.textContent = t('请输入名字后保存。', 'Enter a name first.');
+      selectTab(0);
+      nameInput.focus({ preventScroll: true });
+      return;
+    }
+    errEl.textContent = '';
+    saving = true;
+    saveBtn.disabled = cancelBtn.disabled = closeBtn.disabled = true;
+    editTabs.inert = true;
+    editScroll.inert = true;
+    setBusy(true, t('保存 BongoCat 设置…', 'Saving BongoCat settings…'));
+    try {
+      const nextSettings = { ...settings, clickPool: [...clickSet] };
+      const patch = {
+        [zh ? 'nameZh' : 'nameEn']: nameInput.value.trim(),
+        [zh ? 'aboutZh' : 'aboutEn']: aboutInput.value.trim(),
+        settings: nextSettings,
+        actions: {
+          motions: motionItems.map((m) => ({ id: m.id, labelZh: m.labelZh, expose: m.expose })),
+          expressions: exprItems.map((e) => ({ id: e.id, labelZh: e.labelZh, expose: e.expose, wardrobe: e.wardrobe })),
+        },
+      };
+      const res = await ctx.invoke('bongoSave', [build.id, patch]);
+      await onSaved?.(res);
+      saving = false;
+      setBusy(false);
+      onCloseModal();
+      ctx.ui.toast(t('BongoCat 设置已保存', 'BongoCat settings saved'), 'ok');
+    } catch (err) {
+      errEl.textContent = String(err?.message || err);
+    } finally {
+      saving = false;
+      saveBtn.disabled = cancelBtn.disabled = closeBtn.disabled = false;
+      editTabs.inert = false;
+      editScroll.inert = false;
+      setBusy(false);
+    }
+  };
+
+  return {
+    modal,
+    isDirty: () => snapshot() !== initialSnap,
+  };
 }
 
 /**
@@ -4293,8 +5382,47 @@ export default {
         const libraryTools = el('div', 'l2d-library-tools');
         libraryTools.append(search, sort, clearAll, settingsButton);
         head.append(libraryTitle, libraryTools);
+        const runtimeBanner = el('div', 'l2d-runtime-banner');
+        runtimeBanner.hidden = true;
+        const runtimeBannerText = el('span', 'l2d-runtime-banner-text');
+        const runtimeBannerBtn = el('button', 'l2d-btn sm primary', t('一键更新运行时', 'Update runtimes'));
+        runtimeBannerBtn.type = 'button';
+        runtimeBanner.append(runtimeBannerText, runtimeBannerBtn);
+        async function refreshRuntimeBanner() {
+          const info = await ctx.invoke('installedRuntimeStatus', []).catch(() => null);
+          if (disposed) return;
+          const count = Array.isArray(info?.outdated) ? info.outdated.length : 0;
+          runtimeBanner.hidden = count === 0;
+          runtimeBannerBtn.disabled = state.busy || count === 0;
+          if (count > 0) {
+            const names = info.outdated.slice(0, 3).map(x => (zh ? x.nameZh : x.nameEn) || x.id).join('、');
+            runtimeBannerText.textContent = t(
+              `检测到 ${count} 个已装形象可无损升级运行时（${names}${count > 3 ? ' 等' : ''}），保留模型与装扮设置不变。`,
+              `${count} installed figure(s) (${names}${count > 3 ? ', …' : ''}) can update their runtime without changing models or settings.`,
+            );
+          }
+        }
+        runtimeBannerBtn.addEventListener('click', async () => {
+          if (state.busy) return;
+          runtimeBannerBtn.disabled = true;
+          setBusy(true, t('更新已装形象运行时…', 'Updating installed runtimes…'));
+          try {
+            const res = await ctx.invoke('refreshInstalledRuntimes', []);
+            if (disposed) return;
+            const n = Array.isArray(res?.updated) ? res.updated.length : 0;
+            ui.toast(t(`已更新 ${n} 个形象的运行时，正在穿戴的形象切换一次装扮即可生效`, `Updated ${n} figure runtime(s). Switch figures once if currently worn.`), 'ok');
+            log.append(t(`运行时已更新 · ${n} 个已装形象`, `Updated runtime · ${n} installed figure(s)`), 'ok');
+            await refreshRuntimeBanner();
+          } catch (e) {
+            if (!disposed) ui.toast(t('运行时更新失败：', 'Runtime update failed: ') + text(e), 'bad');
+          } finally {
+            setBusy(false);
+            runtimeBannerBtn.disabled = state.busy;
+          }
+        });
+
         const dashboard = el('div', 'l2d-workbench-tools');
-        dashboard.append(operation, head);
+        dashboard.append(operation, runtimeBanner, head);
         sheet.body.append(dashboard);
         const workspace = el('div', 'l2d-workspace');
         const assistDock = el('div', 'l2d-assist-dock');
@@ -4542,7 +5670,7 @@ export default {
         function paint() {
           if (!state.busy && modal && !state.builds.some(b => b.id === editingId)) closeEdit();
           if (!state.busy) paintStatus();
-          renderGrid();
+          renderGrid(); void refreshRuntimeBanner();
         }
 
         async function deletePack(id) {
@@ -4800,6 +5928,29 @@ export default {
             const discard = await ui.confirm({ title: t('放弃未保存的修改？', 'Discard unsaved edits?'), body: t('切换到另一份模型包。', 'Open the other pack.') });
             if (!discard || disposed || state.busy) { editLoading = false; return; }
           }
+          if (b.kind === 'bongocat') {
+            editReturnFocus = focusSelector;
+            cropEditor?.dispose(); cropEditor = null;
+            modal?.close(); modal?.remove(); modal = null;
+            const bongoUi = await openBongoManagerDialog({
+              ctx, doc, el, t, zh, build: b, accessibleModal, setBusy,
+              onSaved: async (res) => {
+                if (res?.builds) { state.builds = res.builds; paint(); }
+                else await refresh();
+              },
+              onCloseModal: () => closeEdit(),
+            });
+            editLoading = false;
+            if (disposed || !bongoUi) return;
+            editingId = b.id;
+            modal = bongoUi.modal;
+            editDirty = bongoUi.isDirty;
+            for (const c of grid.querySelectorAll('.l2d-card')) c.classList.toggle('selected', c.dataset.id === editingId);
+            shell.appendChild(modal);
+            modal.showModal();
+            modal.querySelector('#l2d-bongo-name')?.focus({ preventScroll: true });
+            return;
+          }
           const d = await ctx.invoke('detail', [b.id]).catch(() => null);
           editLoading = false;
           if (disposed || state.busy) return;
@@ -4942,7 +6093,140 @@ export default {
           flip.checked = d.allowFlip !== false;
           flipLabel.append(el('span', 'l2d-label', t('允许左右翻面', 'Allow horizontal flipping')), flip);
           if (typeof d.allowFlip === 'boolean') appearanceControls.appendChild(flipLabel);
+
+          const shadowSwitch = el('input', 'l2d-switch');
+          shadowSwitch.type = 'checkbox';
+          shadowSwitch.setAttribute('role', 'switch');
+          shadowSwitch.checked = d.groundShadow !== false;
+          if (typeof d.groundShadow === 'boolean') {
+            const shadowField = el('div', 'l2d-field');
+            const shadowLabel = el('label', 'l2d-label-row');
+            const shadowHint = el('p', 'l2d-hint', t('控制角色脚下的半透明椭圆阴影（半身取景或桌面挂件建议关闭）。', 'Shows the oval shadow beneath the figure. Turn off for upper-body or pinned desktop widgets.'));
+            shadowHint.id = 'l2d-ground-shadow-hint';
+            shadowSwitch.setAttribute('aria-describedby', shadowHint.id);
+            shadowLabel.append(el('span', 'l2d-label', t('显示脚底阴影', 'Ground shadow')), shadowSwitch);
+            shadowField.append(shadowLabel, shadowHint);
+            appearanceControls.appendChild(shadowField);
+          }
           if (appearanceControls.childElementCount) appearancePane.append(appearanceControls);
+
+          let placement = d.placement === 'windows' ? 'floor' : d.placement;
+          const snapSwitch = el('input', 'l2d-switch');
+          snapSwitch.type = 'checkbox';
+          snapSwitch.setAttribute('role', 'switch');
+          snapSwitch.checked = d.snapEdges?.windowTop ?? (d.windowSnap === true || d.placement === 'windows');
+          const sideSnapSwitch = el('input', 'l2d-switch');
+          sideSnapSwitch.type = 'checkbox';
+          sideSnapSwitch.setAttribute('role', 'switch');
+          sideSnapSwitch.checked = Boolean(d.snapEdges?.screenSides);
+          const snapPoseSelect = el('select', 'l2d-input');
+          snapPoseSelect.setAttribute('aria-label', t('贴靠停驻姿态', 'Docked pose'));
+          {
+            const defPose = el('option', '', t('保持常态（不强绑坐姿）', 'Keep normal idle (no forced sit)'));
+            defPose.value = '';
+            snapPoseSelect.append(defPose);
+            for (const p of d.availablePoses || []) {
+              const o = el('option', '', `${p.labelZh} (${p.kind === 'motion' ? t('动作', 'Motion') : t('表情', 'Expr')})`);
+              o.value = p.id;
+              snapPoseSelect.append(o);
+            }
+            snapPoseSelect.value = typeof d.snapPose === 'string' && [...snapPoseSelect.options].some(o => o.value === d.snapPose) ? d.snapPose : '';
+          }
+          const idleThrottleSwitch = el('input', 'l2d-switch');
+          idleThrottleSwitch.type = 'checkbox';
+          idleThrottleSwitch.setAttribute('role', 'switch');
+          idleThrottleSwitch.checked = d.idleThrottle === true;
+          const randomModeSelect = el('select', 'l2d-input');
+          for (const [rv, rlbl] of [
+            ['off', t('关闭', 'Off')],
+            ['expressions', t('随机表情', 'Random expressions')],
+            ['motions', t('随机动作', 'Random motions')],
+            ['both', t('随机表情或动作', 'Expressions & motions')],
+          ]) {
+            const o = el('option', '', rlbl);
+            o.value = rv;
+            randomModeSelect.append(o);
+          }
+          randomModeSelect.value = d.randomBehavior?.mode || 'off';
+          const randomSecInput = el('input', 'l2d-input l2d-num-short');
+          randomSecInput.type = 'number'; randomSecInput.min = '5'; randomSecInput.max = '600';
+          randomSecInput.value = String(d.randomBehavior?.intervalSec ?? 30);
+          randomSecInput.disabled = randomModeSelect.value === 'off';
+          randomModeSelect.onchange = () => { randomSecInput.disabled = randomModeSelect.value === 'off'; };
+
+          let deferredIdleRuntimeSection = null;
+          const syncSnapDisabled = () => {
+            snapSwitch.disabled = placement === 'pin';
+            const anySnap = (!snapSwitch.disabled && snapSwitch.checked) || sideSnapSwitch.checked;
+            snapPoseSelect.disabled = !anySnap;
+          };
+          snapSwitch.addEventListener('change', syncSnapDisabled);
+          sideSnapSwitch.addEventListener('change', syncSnapDisabled);
+          if (placement) {
+            const placementSection = el('section', 'l2d-profile-section l2d-profile-placement');
+            const pField = el('fieldset', 'l2d-effect-sizes l2d-placement-mode');
+            const pChoices = el('div', 'l2d-effect-size-choices');
+            const pHelp = el('p', 'l2d-hint');
+            pHelp.id = 'l2d-placement-help';
+            pField.setAttribute('aria-describedby', pHelp.id);
+            for (const [value, label, detail] of [
+              ['floor', t('默认底边', 'Screen bottom'), t('站在屏幕底边活动，空白处松手落回底边。', 'Stands along the bottom of the screen.')],
+              ['free', t('自由落点', 'Free ground'), t('在桌面空白处松手即留在该高度，溜达时可全屏活动。', 'Stands at whatever screen height you set it down.')],
+              ['pin', t('定点挂件', 'Pinned spot'), t('拖到任意位置松手即原地定住，不回弹也不自动溜达。', 'Stays pinned wherever dropped without bouncing or roaming.')],
+            ]) {
+              const option = el('label', 'l2d-effect-size-choice');
+              const radio = el('input', 'l2d-effect-radio');
+              radio.type = 'radio';
+              radio.name = 'l2d-placement-mode';
+              radio.value = value;
+              radio.checked = placement === value;
+              if (radio.checked) pHelp.textContent = detail;
+              radio.onchange = () => {
+                if (radio.checked) {
+                  placement = value;
+                  pHelp.textContent = detail;
+                  syncSnapDisabled();
+                }
+              };
+              option.append(radio, el('span', '', label));
+              pChoices.append(option);
+            }
+            pField.append(el('legend', '', t('桌面落点模式', 'Desktop placement')), pChoices, pHelp);
+
+            const snapField = el('div', 'l2d-field l2d-window-snap-field');
+            const snapLabel = el('label', 'l2d-label-row');
+            snapLabel.append(el('span', 'l2d-label', t('窗口顶沿贴靠（允许爬窗）', 'Snap to window top edges')), snapSwitch);
+            const sideLabel = el('label', 'l2d-label-row');
+            sideLabel.append(el('span', 'l2d-label', t('屏幕左右侧边贴靠', 'Snap to left/right screen sides')), sideSnapSwitch);
+            const poseField = el('div', 'l2d-field l2d-snap-pose-inline');
+            poseField.append(el('label', 'l2d-label', t('贴靠停驻姿态（可选）', 'Optional docked pose')), snapPoseSelect);
+            const snapHint = el('p', 'l2d-hint', t(
+              '可自由多选贴靠边缘，也可与「自由落点」同时开启。仅开启窗口顶沿时才声明窗口坐标权限。',
+              'Choose which edges attract the figure when dropped nearby. Combines cleanly with Free ground.',
+            ));
+            syncSnapDisabled();
+
+            const idleSec = el('section', 'l2d-profile-section');
+            idleSec.append(el('h4', 'l2d-profile-heading', t('待机与省电', 'Idle & power saving')));
+            const idleSwitches = el('div', 'l2d-profile-switches');
+            const throttleField = el('div', 'l2d-field');
+            const throttleRow = el('label', 'l2d-label-row');
+            throttleRow.append(el('span', 'l2d-label', t('空闲低功耗自动降帧', 'Low-power idle FPS throttling')), idleThrottleSwitch);
+            throttleField.append(throttleRow, el('p', 'l2d-hint', t('静置超过 45 秒自动降至 15 FPS，交互首帧立即恢复 60 FPS。', 'Drops to 15 FPS after 45s quiet and wakes immediately on interaction.')));
+
+            const randField = el('div', 'l2d-field');
+            randField.append(el('label', 'l2d-label', t('定时随机闲置行为', 'Timed random idle behavior')));
+            const randCtrl = el('div', 'l2d-inline-controls');
+            randCtrl.append(randomModeSelect, randomSecInput, el('span', 'l2d-hint', t('秒/次', 'sec')));
+            randField.append(randCtrl);
+            idleSwitches.append(throttleField, randField);
+            idleSec.append(idleSwitches);
+            deferredIdleRuntimeSection = idleSec;
+
+            snapField.append(snapLabel, sideLabel, poseField, snapHint);
+            placementSection.append(pField, snapField);
+            motionPane.appendChild(placementSection);
+          }
 
           let clickReaction = d.clickReaction;
           if (clickReaction) {
@@ -5035,20 +6319,26 @@ export default {
             gazeValue = () => normalizeGazeConfig({ enabled: follow.checked, speed: Number(speed.value) });
           }
 
-          const initialEdit = () => JSON.stringify([fields.name.value, fields.about.value, gain.value, drag.value, breath.checked, scaleBreath.checked, flip.checked, clickReaction, style.value, framing?.value(), gazeValue?.()]);
+          const currentRandomVal = () => ({ mode: randomModeSelect.value, intervalSec: Math.min(600, Math.max(5, Math.round(Number(randomSecInput.value) || 30))) });
+          const initialEdit = () => JSON.stringify([fields.name.value, fields.about.value, gain.value, drag.value, breath.checked, scaleBreath.checked, flip.checked, shadowSwitch.checked, placement, snapSwitch.checked, sideSnapSwitch.checked, snapPoseSelect.value, idleThrottleSwitch.checked, currentRandomVal(), clickReaction, style.value, framing?.value(), gazeValue?.()]);
           const initialValues = initialEdit();
           const initialGaze = gazeValue?.();
           const initialName = fields.name.value;
           const initialAbout = fields.about.value;
           const initialGain = gain.value, initialDrag = drag.value;
           const initialBreath = breath.checked, initialScaleBreath = scaleBreath.checked;
-          const initialFlip = flip.checked, initialStyle = style.value;
+          const initialFlip = flip.checked, initialShadow = shadowSwitch.checked, initialSnap = snapSwitch.checked, initialSideSnap = sideSnapSwitch.checked;
+          const initialSnapPose = snapPoseSelect.value, initialIdleThrottle = idleThrottleSwitch.checked, initialRandomStr = JSON.stringify(currentRandomVal()), initialStyle = style.value;
           editDirty = () => initialEdit() !== initialValues;
 
           const hint = el('div', 'l2d-hint', t(
             '保存到模型包。重新安装后，若桌面正在穿戴这只形象，先换另一只再换回来。',
             'Save to the pack and reinstall. If already worn, switch to another figure and back.',
           ));
+          if (deferredIdleRuntimeSection) {
+            if (appearancePane.childElementCount) appearancePane.append(deferredIdleRuntimeSection);
+            else motionPane.append(deferredIdleRuntimeSection);
+          }
           const sections = [[t('资料', 'Details'), info]];
           if (motionPane.childElementCount) sections.push([t('动作与交互', 'Motion & interaction'), motionPane]);
           if (appearancePane.childElementCount) sections.push([t('立绘', 'Figure behavior'), appearancePane]);
@@ -5113,10 +6403,15 @@ export default {
           card.appendChild(actions);
 
           cancel.addEventListener('click', closeEdit);
+          modal.addEventListener('cancel', (e) => {
+            if (state.busy) e.preventDefault();
+          });
           modal.addEventListener('click', (e) => {
-            if (e.target !== modal) return;
+            if (state.busy || e.target !== modal) return;
             const bounds = modal.getBoundingClientRect();
-            if (e.clientX < bounds.left || e.clientX > bounds.right || e.clientY < bounds.top || e.clientY > bounds.bottom) closeEdit();
+            if (bounds.width > 0 && bounds.height > 0 && (
+              e.clientX < bounds.left || e.clientX > bounds.right || e.clientY < bounds.top || e.clientY > bounds.bottom
+            )) closeEdit();
           });
 
           save.addEventListener('click', async () => {
@@ -5140,7 +6435,14 @@ export default {
                 ...(typeof d.idleBreath === 'boolean' && breath.checked !== initialBreath ? {idleBreath:breath.checked} : {}),
                 ...(typeof d.breathingScale === 'boolean' && scaleBreath.checked !== initialScaleBreath ? {breathingScale:scaleBreath.checked} : {}),
                 ...(clickReaction !== d.clickReaction ? {clickReaction} : {}),
+                ...(placement && placement !== d.placement ? {placement} : {}),
+                ...(placement && (snapSwitch.checked !== initialSnap || sideSnapSwitch.checked !== initialSideSnap)
+                  ? { windowSnap: snapSwitch.checked, snapEdges: { windowTop: snapSwitch.checked, screenSides: sideSnapSwitch.checked } } : {}),
+                ...(placement && snapPoseSelect.value !== initialSnapPose ? { snapPose: snapPoseSelect.value } : {}),
+                ...(placement && idleThrottleSwitch.checked !== initialIdleThrottle ? { idleThrottle: idleThrottleSwitch.checked } : {}),
+                ...(placement && JSON.stringify(currentRandomVal()) !== initialRandomStr ? { randomBehavior: currentRandomVal() } : {}),
                 ...(typeof d.allowFlip === 'boolean' && flip.checked !== initialFlip ? {allowFlip:flip.checked} : {}),
+                ...(typeof d.groundShadow === 'boolean' && shadowSwitch.checked !== initialShadow ? {groundShadow:shadowSwitch.checked} : {}),
                 ...(d.tunable !== false && style.value !== initialStyle ? {style:style.value} : {}),
                 ...(framing?.changed() ? {crop:framing.value()} : {}),
                 ...(updatedGaze && (updatedGaze.enabled !== initialGaze.enabled || updatedGaze.speed !== initialGaze.speed)

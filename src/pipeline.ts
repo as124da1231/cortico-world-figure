@@ -15,11 +15,28 @@ import { packFingerprint } from './pack-fingerprint.ts';
 import { writePackEffects } from '../workbench/tools/pack-effects.mjs';
 import { EMOTION_EFFECT_AXIS, EMOTION_EFFECTS } from '../workbench/tools/emotion-effect.mjs';
 import { writePackThemes } from '../workbench/tools/pack-themes.mjs';
-import { packBackends, writePackSoulLink } from '../workbench/tools/pack-runtime.mjs';
+import {
+  PACK_LICENSES_TEXT,
+  PACK_RUNTIME_VERSION,
+  copyPackBackend,
+  packBackends,
+  writePackEasyLive2d,
+  writePackSoulLink,
+} from '../workbench/tools/pack-runtime.mjs';
 import { BODY_CROP_AXIS, BODY_CROP_OPTIONS, normalizeBodyCrop } from '../workbench/pack/backends/crop-config.js';
 import { normalizeGazeConfig } from '../workbench/pack/backends/gaze-config.js';
 import { normalizeClickReaction } from '../workbench/pack/backends/click-reaction.js';
-import { normalizeDragFeedback } from '../workbench/pack/backends/figure-body.js';
+import {
+  PLACEMENT_MODES,
+  RANDOM_BEHAVIOR_MODES,
+  normalizeDragFeedback,
+  normalizeGroundShadow,
+  normalizeIdleThrottle,
+  normalizePlacement,
+  normalizeRandomBehavior,
+  normalizeSnapEdges,
+  normalizeSnapPose,
+} from '../workbench/pack/backends/figure-body.js';
 
 /** Imported packages may not redirect copying or editing outside their own directory. */
 export async function assertRegularTree(root: string): Promise<void> {
@@ -33,25 +50,55 @@ export async function assertRegularTree(root: string): Promise<void> {
   }
 }
 
-/** Update the runtime of a private, validated pack copy without changing its model or entry. */
+/** Update the runtime of a private, validated pack copy without changing its model or user configuration. */
 export async function refreshPackRuntime(runtime: string, pack: string): Promise<void> {
-  const build = await readFile(join(pack, 'build.json'), 'utf8').then(parseFigureJson).catch(() => null);
-  for (const file of packBackends(build?.sourceFormat)) await cp(join(runtime, 'backends', file), join(pack, 'backends', file));
-  await cp(join(runtime, 'backends', 'emotion-effects'), join(pack, 'backends', 'emotion-effects'), { recursive: true });
-  await writePackSoulLink(runtime, pack);
-  const effectStyle = join(pack, 'backends', 'emotion-style.js');
-  if (!existsSync(effectStyle)) await cp(join(runtime, 'backends', 'emotion-style.js'), effectStyle);
-  await cp(join(runtime, 'figure-voice.json'), join(pack, 'figure-voice.json'));
+  const buildFile = join(pack, 'build.json');
+  const build = await readFile(buildFile, 'utf8').then(parseFigureJson).catch(() => null);
+  const isBongo = build?.sourceFormat === 'bongocat' || existsSync(join(pack, 'bongo.json'));
+
+  if (isBongo) {
+    await cp(join(runtime, 'figure-bongo.js'), join(pack, 'figure.js'));
+    for (const file of packBackends('bongocat')) await copyPackBackend(runtime, pack, file);
+    await writePackEasyLive2d(runtime, pack);
+  } else {
+    await cp(join(runtime, 'figure.js'), join(pack, 'figure.js'));
+    for (const file of packBackends('live2d')) await copyPackBackend(runtime, pack, file);
+    await cp(join(runtime, 'backends', 'emotion-effects'), join(pack, 'backends', 'emotion-effects'), { recursive: true });
+    await writePackSoulLink(runtime, pack);
+    const effectStyle = join(pack, 'backends', 'emotion-style.js');
+    if (!existsSync(effectStyle)) await cp(join(runtime, 'backends', 'emotion-style.js'), effectStyle);
+  }
+
+  if (!existsSync(join(pack, 'figure-voice.json'))) await cp(join(runtime, 'figure-voice.json'), join(pack, 'figure-voice.json'));
+  else {
+    const curVoice = await readFile(join(pack, 'figure-voice.json'), 'utf8').then(parseFigureJson).catch(() => null);
+    if (!curVoice || curVoice.version !== 3) await cp(join(runtime, 'figure-voice.json'), join(pack, 'figure-voice.json'));
+  }
+  const agplFile = join(runtime, '..', 'LICENSE');
+  if (existsSync(agplFile)) await cp(agplFile, join(pack, 'LICENSE'));
+  await writeFile(join(pack, 'LICENSES.txt'), PACK_LICENSES_TEXT, 'utf8');
+  if (build && typeof build === 'object') {
+    await writeFile(buildFile, JSON.stringify({ ...build, runtimeVersion: PACK_RUNTIME_VERSION }, null, 2) + '\n', 'utf8');
+  }
 }
 
 /** Apply appearance choices to a private copy of a Figure-generated pack. */
 export async function setPackAppearance(pack: string, value?: unknown, size?: unknown, themePalettes?: unknown): Promise<void> {
   const manifestFile = join(pack, 'figure.json');
   const manifest = parseFigureJson(await readFile(manifestFile, 'utf8'));
+  const build = await readFile(join(pack, 'build.json'), 'utf8').then(parseFigureJson).catch(() => null);
+  const isBongo = build?.sourceFormat === 'bongocat' || existsSync(join(pack, 'bongo.json'));
+
+  if (isBongo) {
+    await writePackThemes(pack, manifest, themePalettes);
+    await writeFile(manifestFile, JSON.stringify(manifest, null, 2) + '\n', 'utf8');
+    return;
+  }
+
   if (value === undefined) {
     const axis = manifest.axes?.find((item: {id:string}) => item.id === EMOTION_EFFECT_AXIS);
     const options: Array<{id:string}> = Array.isArray(axis?.options) ? axis.options : [];
-    const styleFile = await readFile(join(pack, 'backends', 'emotion-style.js'), 'utf8');
+    const styleFile = await readFile(join(pack, 'backends', 'emotion-style.js'), 'utf8').catch(() => '');
     const legacyEffect = /^export default ["']([a-z]+)["'];\s*$/m.exec(styleFile)?.[1];
     value = options.length && options.every(option => EMOTION_EFFECTS.some(effect => option.id === 'figurefx' + effect))
       ? options.map(option => option.id.slice('figurefx'.length))
@@ -113,10 +160,24 @@ function setCropAxis(manifest: any, mode: string) {
   }
 }
 
-type ProfileSetting = 'crop' | 'gaze' | 'idleBreath' | 'clickReaction' | 'allowFlip' | 'breathingScale' | 'dragFeedback';
+type ProfileSetting =
+  | 'crop'
+  | 'gaze'
+  | 'idleBreath'
+  | 'clickReaction'
+  | 'allowFlip'
+  | 'breathingScale'
+  | 'dragFeedback'
+  | 'groundShadow'
+  | 'placement'
+  | 'windowSnap'
+  | 'snapEdges'
+  | 'snapPose'
+  | 'idleThrottle'
+  | 'randomBehavior';
 
 function readProfileSetting(profile: string, key: ProfileSetting) {
-  const line = new RegExp(`^  ${key}: (\\{[^\\r\\n]*\\}|true|false|"[a-z-]+"|[0-9]+(?:\\.[0-9]+)?(?:[eE][+-]?[0-9]+)?),\\r?$`, 'm').exec(profile);
+  const line = new RegExp(`^  ${key}: (\\{[^\\r\\n]*\\}|true|false|"[^"\\r\\n]*"|[0-9]+(?:\\.[0-9]+)?(?:[eE][+-]?[0-9]+)?),\\r?$`, 'm').exec(profile);
   try { return line ? parseFigureJson(line[1]) : undefined; }
   catch { return undefined; }
 }
@@ -141,6 +202,21 @@ export async function packDetail(root: string) {
   const string = (value: unknown) => typeof value === 'string' ? value : '';
   const about = (value: unknown) => value === '—' ? '' : string(value);
   const profile = await editableLive2dProfile(root, profiles);
+  const rawPlacement = profile ? readProfileSetting(profile.text, 'placement') : undefined;
+  const rawWinSnap = profile ? readProfileSetting(profile.text, 'windowSnap') : undefined;
+  const snapEdges = profile ? normalizeSnapEdges(readProfileSetting(profile.text, 'snapEdges'), rawWinSnap, rawPlacement) : undefined;
+  const availablePoses = Array.isArray(manifest.vocab)
+    ? manifest.vocab
+        .filter((v: any) => v && typeof v.id === 'string' && (v.kind === 'expression' || v.kind === 'motion'))
+        .map((v: any) => ({
+          id: v.id,
+          kind: v.kind,
+          labelZh: Array.isArray(v.names?.zh) && v.names.zh[0] ? String(v.names.zh[0]) : v.id,
+        }))
+    : [];
+  if (!availablePoses.some((p: any) => p.id === 'sit')) {
+    availablePoses.unshift({ id: 'sit', kind: 'motion', labelZh: '坐下（通用）' });
+  }
   const presentation = profile ? {
     crop: normalizeBodyCrop(readProfileSetting(profile.text, 'crop')),
     gaze: normalizeGazeConfig(readProfileSetting(profile.text, 'gaze')),
@@ -149,6 +225,14 @@ export async function packDetail(root: string) {
     clickReaction: normalizeClickReaction(readProfileSetting(profile.text, 'clickReaction')),
     allowFlip: readProfileSetting(profile.text, 'allowFlip') !== false,
     dragFeedback: normalizeDragFeedback(readProfileSetting(profile.text, 'dragFeedback')),
+    groundShadow: normalizeGroundShadow(readProfileSetting(profile.text, 'groundShadow')),
+    placement: normalizePlacement(rawPlacement),
+    windowSnap: Boolean(snapEdges?.windowTop),
+    snapEdges,
+    snapPose: normalizeSnapPose(readProfileSetting(profile.text, 'snapPose')),
+    idleThrottle: normalizeIdleThrottle(readProfileSetting(profile.text, 'idleThrottle'), false),
+    randomBehavior: normalizeRandomBehavior(readProfileSetting(profile.text, 'randomBehavior')),
+    availablePoses,
   } : {};
   return {nameZh:string(manifest.name?.zh),nameEn:string(manifest.name?.en),aboutZh:about(manifest.about?.zh),aboutEn:about(manifest.about?.en),bodyGain,style,tunable,...presentation};
 }
@@ -159,7 +243,6 @@ export interface RunResult {
   err: string;
 }
 
-/** 跑一次 node 脚本，收集输出。 */
 export function runNode(args: string[], cwd: string, signal?: AbortSignal): Promise<RunResult> {
   signal?.throwIfAborted();
   return new Promise((resolve) => {
@@ -196,7 +279,6 @@ export interface AdaptationSummary {
   warnings: string[];
 }
 
-/** Explain the existing automatic fallback without exposing parameter editing. */
 export function adaptationSummary(plan: { mappingDiagnostics?: unknown; mappingWarnings?: unknown; unmapped?: unknown }): AdaptationSummary {
   const corrected = new Set<string>(); const limited = new Set<string>();
   for (const d of Array.isArray(plan.mappingDiagnostics) ? plan.mappingDiagnostics : []) {
@@ -209,7 +291,6 @@ export function adaptationSummary(plan: { mappingDiagnostics?: unknown; mappingW
     warnings: (Array.isArray(plan.mappingWarnings) ? plan.mappingWarnings : []).filter((v): v is string => typeof v === 'string') };
 }
 
-/** `convert.mjs --json`：只读模型，不产出包。 */
 export async function scanModel(workbenchDir: string, modelDir: string, modelFile?: string): Promise<ScanSummary> {
   const args = [join(workbenchDir, 'tools', 'convert.mjs'), '--model', modelDir, '--json'];
   if (modelFile) args.push('--model-file', modelFile);
@@ -230,12 +311,11 @@ export async function scanModel(workbenchDir: string, modelDir: string, modelFil
   };
 }
 
-/** 构建形象包到 workDir/builds/<id>-<ts>，返回目录。fit 会作为 overrides 传回 convert。 */
 export async function buildPack(
   workbenchDir: string,
   modelDir: string,
   workDir: string,
-  opts: { fit?: unknown; native?: unknown; render?: unknown; emotionEffects?: string[]; emotionEffectSize?: string; themePalettes?: string[]; modelFile?: string; maxTexture?: number; clean?: boolean; corePath?: string; desktopSourceId?: string; signal?: AbortSignal } = {},
+  opts: { fit?: unknown; native?: unknown; render?: unknown; placement?: string; windowSnap?: boolean; snapEdges?: { windowTop?: boolean; screenSides?: boolean }; snapPose?: string; idleThrottle?: boolean; randomBehavior?: { mode?: string; intervalSec?: number }; groundShadow?: boolean; touchParts?: unknown[]; emotionEffects?: string[]; emotionEffectSize?: string; themePalettes?: string[]; modelFile?: string; maxTexture?: number; clean?: boolean; corePath?: string; desktopSourceId?: string; signal?: AbortSignal } = {},
 ): Promise<string> {
   const builds = join(workDir, 'builds');
   await mkdir(builds, { recursive: true });
@@ -252,9 +332,15 @@ export async function buildPack(
   if (opts.desktopSourceId) args.push('--desktop-source', '--id', opts.desktopSourceId);
   if (opts.clean) args.push('--clean');
   let overrideFile = '';
-  if (opts.fit || opts.native || opts.render || opts.emotionEffects || opts.emotionEffectSize || opts.themePalettes?.length) {
+  if (opts.fit || opts.native || opts.render || opts.placement !== undefined || opts.windowSnap !== undefined || opts.snapEdges !== undefined || opts.snapPose !== undefined || opts.idleThrottle !== undefined || opts.randomBehavior !== undefined || opts.groundShadow !== undefined || opts.touchParts !== undefined || opts.emotionEffects || opts.emotionEffectSize || opts.themePalettes?.length) {
     overrideFile = join(workDir, `overrides-${randomUUID()}.json`);
-    await writeFile(overrideFile, JSON.stringify({ fit: opts.fit, native: opts.native, render: opts.render, emotionEffects: opts.emotionEffects, emotionEffectSize: opts.emotionEffectSize, themePalettes: opts.themePalettes }, null, 2), 'utf8');
+    await writeFile(overrideFile, JSON.stringify({
+      fit: opts.fit, native: opts.native, render: opts.render, placement: opts.placement,
+      windowSnap: opts.windowSnap, snapEdges: opts.snapEdges, snapPose: opts.snapPose,
+      idleThrottle: opts.idleThrottle, randomBehavior: opts.randomBehavior,
+      groundShadow: opts.groundShadow, touchParts: opts.touchParts,
+      emotionEffects: opts.emotionEffects, emotionEffectSize: opts.emotionEffectSize, themePalettes: opts.themePalettes,
+    }, null, 2), 'utf8');
     args.push('--overrides', overrideFile);
   }
   try {
@@ -271,7 +357,6 @@ export async function buildPack(
   return out;
 }
 
-/** Coo identifies a pack by its manifest ID, independently of the containing folder. */
 export async function findInstalledTargets(figuresDir: string, id: string, ignore?: string): Promise<string[]> {
   const target = childPath(figuresDir, id);
   const entries = await readdir(figuresDir, { withFileTypes: true }).catch((error: NodeJS.ErrnoException) => {
@@ -296,7 +381,6 @@ export async function findInstalledTargets(figuresDir: string, id: string, ignor
   return occupied.sort();
 }
 
-/** 先复制到同级临时目录，同 ID 先备份，再交换目录；失败恢复旧安装。 */
 export async function installPack(
   packDir: string,
   figuresDir: string,
@@ -314,7 +398,6 @@ export async function installPack(
   const pending = childPath(figuresDir, `.${id}-install-${nonce}`);
   const moved: Array<{ path: string; previous: string }> = [];
   try {
-    // Copy and verify before touching the installed figure.
     await cp(source, pending, { recursive: true, dereference: false });
     await assertRegularTree(pending);
     const pendingHash = opts.expectedFingerprint ? await packFingerprint(pending, opts.signal) : undefined;
@@ -403,15 +486,18 @@ export interface PackEdit {
   clickReaction?: 'native' | 'expression' | 'none';
   allowFlip?: boolean;
   dragFeedback?: number;
+  groundShadow?: boolean;
+  placement?: 'floor' | 'free' | 'pin' | 'windows';
+  windowSnap?: boolean;
+  snapEdges?: { windowTop?: boolean; screenSides?: boolean };
+  snapPose?: string;
+  idleThrottle?: boolean;
+  randomBehavior?: { mode?: string; intervalSec?: number };
   style?: string;
   crop?: Omit<BodyCrop, 'curve'> & { curve?: number };
   gaze?: ReturnType<typeof normalizeGazeConfig>;
 }
 
-/**
- * 直接改一份已打包产物：figure.json 的名字/一句话，profile.js 的身体幅度与风格。
- * 不重新打包，秒级生效。
- */
 export async function editPack(packDir: string, patch: PackEdit): Promise<void> {
   for (const key of ['nameZh', 'nameEn', 'aboutZh', 'aboutEn'] as const) {
     const value = patch[key];
@@ -432,6 +518,25 @@ export async function editPack(packDir: string, patch: PackEdit): Promise<void> 
   if (allowFlip !== undefined && typeof allowFlip !== 'boolean') throw Error('左右翻面设置无效');
   const dragFeedback = patch.dragFeedback;
   if (dragFeedback !== undefined && normalizeDragFeedback(dragFeedback) !== dragFeedback) throw Error('拖动反馈应为 0%–150%');
+  const groundShadow = patch.groundShadow;
+  if (groundShadow !== undefined && typeof groundShadow !== 'boolean') throw Error('脚底阴影设置无效');
+  const rawPlacement = patch.placement;
+  if (rawPlacement !== undefined && rawPlacement !== 'windows' && !PLACEMENT_MODES.includes(rawPlacement)) throw Error('桌面落点设置无效');
+  const placement = rawPlacement === 'windows' ? 'floor' : rawPlacement;
+  const windowSnap = patch.windowSnap !== undefined ? patch.windowSnap : (rawPlacement === 'windows' ? true : undefined);
+  if (windowSnap !== undefined && typeof windowSnap !== 'boolean') throw Error('窗口磁吸设置无效');
+  const snapEdgesPatch = patch.snapEdges;
+  if (snapEdgesPatch !== undefined && (!snapEdgesPatch || typeof snapEdgesPatch !== 'object' || Array.isArray(snapEdgesPatch))) {
+    throw Error('贴靠边缘设置无效');
+  }
+  const snapPose = patch.snapPose === undefined ? undefined : normalizeSnapPose(patch.snapPose);
+  if (patch.snapPose !== undefined && typeof patch.snapPose !== 'string') throw Error('贴靠姿态设置无效');
+  const idleThrottle = patch.idleThrottle;
+  if (idleThrottle !== undefined && typeof idleThrottle !== 'boolean') throw Error('空闲降帧设置无效');
+  const randomBehavior = patch.randomBehavior === undefined ? undefined : normalizeRandomBehavior(patch.randomBehavior);
+  if (patch.randomBehavior !== undefined && (!patch.randomBehavior || typeof patch.randomBehavior !== 'object' || (patch.randomBehavior.mode !== undefined && !RANDOM_BEHAVIOR_MODES.includes(patch.randomBehavior.mode)))) {
+    throw Error('随机闲置行为设置无效');
+  }
   const cropPatch = patch.crop;
   const crop = cropPatch === undefined ? undefined : normalizeBodyCrop(cropPatch);
   if (crop && (!cropPatch || Object.entries(crop).some(([key,value]) =>
@@ -467,7 +572,9 @@ export async function editPack(packDir: string, patch: PackEdit): Promise<void> 
     if (patch.nameEn) opt.name.en = patch.nameEn;
   }
   const editPresentation = crop || gaze || idleBreath !== undefined || breathingScale !== undefined
-    || clickReaction !== undefined || allowFlip !== undefined || dragFeedback !== undefined;
+    || clickReaction !== undefined || allowFlip !== undefined || dragFeedback !== undefined
+    || groundShadow !== undefined || placement !== undefined || windowSnap !== undefined
+    || snapEdgesPatch !== undefined || snapPose !== undefined || idleThrottle !== undefined || randomBehavior !== undefined;
   if (Number.isFinite(patch.bodyGain) || patch.style || editPresentation) {
     const profiles = await profileFiles(packDir);
     const live2dProfile = editPresentation && await editableLive2dProfile(packDir, profiles);
@@ -478,8 +585,30 @@ export async function editPack(packDir: string, patch: PackEdit): Promise<void> 
     if (clickReaction !== undefined && !live2dProfile) throw Error('这份形象包不支持单击反应设置');
     if (allowFlip !== undefined && !live2dProfile) throw Error('这份形象包不支持左右翻面设置');
     if (dragFeedback !== undefined && !live2dProfile) throw Error('这份形象包不支持拖动反馈设置');
+    if (groundShadow !== undefined && !live2dProfile) throw Error('这份形象包不支持脚底阴影设置');
+    if ((placement !== undefined || windowSnap !== undefined || snapEdgesPatch !== undefined || snapPose !== undefined || idleThrottle !== undefined || randomBehavior !== undefined) && !live2dProfile) {
+      throw Error('这份形象包不支持桌面落点或停靠设置');
+    }
     if ((patch.bodyGain !== undefined && !profiles.some(p => /"bodyGain":\s*[-\d.]+/.test(p.text)))
       || (patch.style !== undefined && !profiles.some(p => /"style":\s*"[^"]*"/.test(p.text)))) throw new Error('这个形象包不支持通用表演配置');
+
+    let computedSnapEdges: { windowTop: boolean; screenSides: boolean } | undefined;
+    if (live2dProfile && (windowSnap !== undefined || snapEdgesPatch !== undefined || placement !== undefined)) {
+      const prevEdges = normalizeSnapEdges(
+        readProfileSetting(live2dProfile.text, 'snapEdges'),
+        readProfileSetting(live2dProfile.text, 'windowSnap'),
+        readProfileSetting(live2dProfile.text, 'placement'),
+      );
+      computedSnapEdges = {
+        windowTop: typeof snapEdgesPatch?.windowTop === 'boolean'
+          ? snapEdgesPatch.windowTop
+          : (windowSnap !== undefined ? windowSnap : prevEdges.windowTop),
+        screenSides: typeof snapEdgesPatch?.screenSides === 'boolean'
+          ? snapEdgesPatch.screenSides
+          : prevEdges.screenSides,
+      };
+    }
+
     for (const {file:prof,text:before} of profiles) {
       let s = before;
       if (Number.isFinite(patch.bodyGain)) {
@@ -500,10 +629,39 @@ export async function editPack(packDir: string, patch: PackEdit): Promise<void> 
         if (clickReaction !== undefined) s = writeProfileSetting(s, 'clickReaction', clickReaction);
         if (allowFlip !== undefined) s = writeProfileSetting(s, 'allowFlip', allowFlip);
         if (dragFeedback !== undefined) s = writeProfileSetting(s, 'dragFeedback', dragFeedback);
+        if (groundShadow !== undefined) s = writeProfileSetting(s, 'groundShadow', groundShadow);
+        if (placement !== undefined) s = writeProfileSetting(s, 'placement', placement);
+        if (computedSnapEdges) {
+          s = writeProfileSetting(s, 'windowSnap', computedSnapEdges.windowTop);
+          s = writeProfileSetting(s, 'snapEdges', computedSnapEdges);
+        }
+        if (snapPose !== undefined) s = writeProfileSetting(s, 'snapPose', snapPose);
+        if (idleThrottle !== undefined) s = writeProfileSetting(s, 'idleThrottle', idleThrottle);
+        if (randomBehavior !== undefined) s = writeProfileSetting(s, 'randomBehavior', randomBehavior);
       }
       if (s !== before) writes.push({ file: prof, before, after: s });
     }
     if (crop) setCropAxis(manifest, crop.mode);
+    if ((placement !== undefined || computedSnapEdges !== undefined) && live2dProfile) {
+      const prevRawPlacement = readProfileSetting(live2dProfile.text, 'placement');
+      const effPlacement = placement ?? normalizePlacement(prevRawPlacement);
+      const effWinTop = effPlacement !== 'pin' && Boolean(computedSnapEdges?.windowTop);
+      const baseStand = /motion:\s*\{[^}]*"kind":\s*"stand"/.test(live2dProfile.text);
+      manifest.can = { ...(manifest.can ?? {}), walk: !baseStand && effPlacement !== 'pin' };
+      const existingNeeds = Array.isArray(manifest.needs) ? manifest.needs.filter((n: unknown) => n !== 'windows') : [];
+      if (effWinTop) manifest.needs = [...existingNeeds, 'windows'];
+      else if (existingNeeds.length) manifest.needs = existingNeeds;
+      else delete manifest.needs;
+      const existingMoves = Array.isArray(manifest.moves) ? manifest.moves.filter((m: any) => m?.id !== 'window-top') : [];
+      if (effWinTop && existingMoves.length < 8) {
+        manifest.moves = [...existingMoves, {
+          id: 'window-top',
+          name: { zh: '跳上窗口顶沿', en: 'Climb onto window top' },
+          about: { zh: '跳到当前屏幕上最近的可见窗口上边缘停靠。', en: 'Jump onto the nearest visible window top edge.' },
+        }];
+      } else if (existingMoves.length) manifest.moves = existingMoves;
+      else delete manifest.moves;
+    }
   }
   const nextManifest = JSON.stringify(manifest, null, 2) + '\n';
   if (nextManifest !== original) writes.unshift({ file, before: original, after: nextManifest });
@@ -521,7 +679,7 @@ export async function editPack(packDir: string, patch: PackEdit): Promise<void> 
   }
 }
 
-/** 目录体积，用来在回执里报一句。 */export async function dirSize(dir: string): Promise<number> {
+export async function dirSize(dir: string): Promise<number> {
   let total = 0;
   const walk = async (p: string): Promise<void> => {
     for (const e of await readdir(p, { withFileTypes: true })) {
@@ -532,4 +690,109 @@ export async function editPack(packDir: string, patch: PackEdit): Promise<void> 
   };
   await walk(dir);
   return total;
+}
+
+export interface OutdatedInstalledPack {
+  id: string;
+  dir: string;
+  nameZh: string;
+  nameEn: string;
+  runtimeVersion: string | null;
+}
+
+/** Scan Coo's figures directory for Figure-generated packs whose bundled runtime lags behind PACK_RUNTIME_VERSION. */
+export async function scanInstalledFigurePacks(figuresDir: string, _runtimeDir: string): Promise<{ outdated: OutdatedInstalledPack[]; currentVersion: string }> {
+  const entries = await readdir(figuresDir, { withFileTypes: true }).catch((e: NodeJS.ErrnoException) => {
+    if (e.code === 'ENOENT') return [];
+    throw e;
+  });
+  const outdated: OutdatedInstalledPack[] = [];
+  for (const entry of entries) {
+    if (!entry.isDirectory() || entry.isSymbolicLink() || entry.name.startsWith('.')) continue;
+    const dir = join(figuresDir, entry.name);
+    const buildFile = join(dir, 'build.json');
+    const manifestFile = join(dir, 'figure.json');
+    const buildInfo = await lstat(buildFile).catch(() => null);
+    const manInfo = await lstat(manifestFile).catch(() => null);
+    if (!buildInfo?.isFile() || buildInfo.isSymbolicLink() || !manInfo?.isFile() || manInfo.isSymbolicLink()) continue;
+    const build = await readFile(buildFile, 'utf8').then(parseFigureJson).catch(() => null);
+    const manifest = await readFile(manifestFile, 'utf8').then(parseFigureJson).catch(() => null);
+    if (build?.tool !== 'cortico-live2d-pack' || !manifest?.id) continue;
+    const isBongo = build.sourceFormat === 'bongocat' || existsSync(join(dir, 'bongo.json'));
+    const bongoCoreText = isBongo ? await readFile(join(dir, 'vendor', 'easy-live2d', 'core.js'), 'utf8').catch(() => '') : '';
+    const bongoRuntimeText = isBongo ? await readFile(join(dir, 'backends', 'bongo-runtime.js'), 'utf8').catch(() => '') : '';
+    const live2dText = !isBongo ? await readFile(join(dir, 'backends', 'live2d.js'), 'utf8').catch(() => '') : '';
+    const hasCurrentBackend = isBongo
+      ? (bongoCoreText.includes('preserveDrawingBuffer')
+        && bongoRuntimeText.includes('calibrateBongoAxisSigns')
+        && existsSync(join(dir, 'backends', 'bongo-config.js')))
+      : (existsSync(join(dir, 'backends', 'pet-body.js')) && live2dText.includes('preserveDrawingBuffer'));
+    if (build.runtimeVersion === PACK_RUNTIME_VERSION && hasCurrentBackend) continue;
+    outdated.push({
+      id: String(manifest.id),
+      dir,
+      nameZh: typeof manifest.name?.zh === 'string' ? manifest.name.zh : String(manifest.id),
+      nameEn: typeof manifest.name?.en === 'string' ? manifest.name.en : String(manifest.id),
+      runtimeVersion: typeof build.runtimeVersion === 'string' ? build.runtimeVersion : null,
+    });
+  }
+  outdated.sort((a, b) => a.id.localeCompare(b.id));
+  return { outdated, currentVersion: PACK_RUNTIME_VERSION };
+}
+
+export async function refreshInstalledFigurePacks(
+  figuresDir: string,
+  runtimeDir: string,
+  opts: { ids?: string[]; backupRoot?: string; keep?: number; signal?: AbortSignal; prepareExtra?: (pendingDir: string) => Promise<void> } = {},
+): Promise<{ updated: string[]; skipped: string[] }> {
+  opts.signal?.throwIfAborted();
+  figuresDir = await canonicalPath(figuresDir);
+  const { outdated } = await scanInstalledFigurePacks(figuresDir, runtimeDir);
+  const wanted = opts.ids?.length ? new Set(opts.ids) : null;
+  const targets = wanted ? outdated.filter(item => wanted.has(item.id)) : outdated;
+  const updated: string[] = [];
+  const skipped: string[] = [];
+
+  for (const item of targets) {
+    opts.signal?.throwIfAborted();
+    await assertRegularTree(item.dir);
+    const beforeManifest = await readPackManifest(item.dir);
+    const nonce = randomUUID();
+    const pending = childPath(figuresDir, `.${beforeManifest.id}-rtrefresh-${nonce}`);
+    const previous = childPath(figuresDir, `.${beforeManifest.id}-rtprev-${nonce}`);
+    let swapped = false;
+    try {
+      await cp(item.dir, pending, { recursive: true, dereference: false });
+      await refreshPackRuntime(runtimeDir, pending);
+      await setPackAppearance(pending);
+      await opts.prepareExtra?.(pending);
+      const afterManifest = await readPackManifest(pending);
+      if (afterManifest.id !== beforeManifest.id) throw new Error('运行时更新不能改变形象 ID');
+      await checkPackRuntime(pending, afterManifest.entry, afterManifest.export);
+
+      if (opts.backupRoot) {
+        const backupRoot = await canonicalPath(opts.backupRoot);
+        await mkdir(backupRoot, { recursive: true });
+        await cp(item.dir, childPath(backupRoot, `${beforeManifest.id}.bak-${Date.now()}-${nonce}-rt`), { recursive: true });
+        const keep = Math.max(1, opts.keep ?? 2);
+        const olds = (await readdir(backupRoot).catch(() => [])).filter(n => n.startsWith(`${beforeManifest.id}.bak-`)).sort();
+        for (const n of olds.slice(0, Math.max(0, olds.length - keep))) {
+          await rm(childPath(backupRoot, n), { recursive: true, force: true }).catch(() => {});
+        }
+      }
+
+      await rename(item.dir, previous);
+      swapped = true;
+      await rename(pending, item.dir);
+      await rm(previous, { recursive: true, force: true }).catch(() => {});
+      updated.push(beforeManifest.id);
+    } catch (error) {
+      if (swapped && !existsSync(item.dir) && existsSync(previous)) {
+        await rename(previous, item.dir).catch(() => {});
+      }
+      await rm(pending, { recursive: true, force: true }).catch(() => {});
+      throw error;
+    }
+  }
+  return { updated, skipped };
 }

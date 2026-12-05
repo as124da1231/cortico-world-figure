@@ -419,7 +419,7 @@ test('the stock desktop pet can play a voice sample while wearing either built-i
   });
   await world.start({store:{latestCursor:()=>events.length, range:({source})=>events.filter(event=>source===event.source)}});
   const ui = world.webUi('zh');
-  for (const id of ['coo', 'whale']) {
+  for (const id of ['coo', 'whale', 'little-gemini', 'kitten']) {
     events.push({ cursor:events.length+1, source:'desktop-pet', type:'desktop-pet.figure',
       meta:{figure:{kind:'figure',name:{id}}} });
     const state = await ui.invoke('voice', 'voiceState', []);
@@ -427,7 +427,7 @@ test('the stock desktop pet can play a voice sample while wearing either built-i
     assert.equal(state.bodyReady, false);
     assert.deepEqual(await ui.invoke('voice', 'voiceAudition', []), {ok:true});
   }
-  assert.equal(played, 2);
+  assert.equal(played, 4);
 });
 
 test('bubble timing waits for the player, cancels timeouts and never re-reads the bubble', async t => {

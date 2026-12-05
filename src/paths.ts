@@ -16,9 +16,11 @@ export function childPath(root: string, path: string): string {
   return full;
 }
 
+export const RESERVED_PACK_IDS = new Set(['coo', 'whale', 'little-gemini', 'kitten']);
+
 export function packId(value: unknown): string {
-  if (typeof value !== 'string' || !/^[a-z0-9][a-z0-9-]{0,31}$/.test(value) || value === 'coo' || value === 'whale') {
-    throw new Error('figure.json 的 id 必须是 1–32 位小写字母、数字或连字符，不能使用内置 id coo 或 whale');
+  if (typeof value !== 'string' || !/^[a-z0-9][a-z0-9-]{0,31}$/.test(value) || RESERVED_PACK_IDS.has(value)) {
+    throw new Error('figure.json 的 id 必须是 1–32 位小写字母、数字或连字符，不能使用内置 id coo、whale、little-gemini 或 kitten');
   }
   childPath('.', value);
   return value;

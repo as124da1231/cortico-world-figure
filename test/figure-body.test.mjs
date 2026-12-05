@@ -1,8 +1,7 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import { JSDOM } from 'jsdom';
-import * as kit from '../workbench/vendor/coo-kit/kit/body.js';
-import { createFigureBodyWithKit } from '../workbench/pack/backends/figure-body.js';
+import { createManagedFigureBody } from '../workbench/pack/backends/figure-body.js';
 
 test('fixed art and hit geometry stay full width while the stock controller walks to the left', t => {
   const doc=new JSDOM('<main></main>').window.document;
@@ -15,7 +14,7 @@ test('fixed art and hit geometry stay full width while the stock controller walk
     draw(_art,_face,frame) { visibleFacing=frame.facing; },
     dispose() { disposed++; },
   };
-  const body=createFigureBodyWithKit(kit,{
+  const body=createManagedFigureBody({
     root:doc.querySelector('main'),bounds:()=>({W:500,H:420,floorY:360,S:.7}),
     start:{x:320,facing:-1},emit(){},sound(){},
   },{figure,words:{},css:''},{fixedFacing:true});
@@ -42,7 +41,7 @@ test('disabling idle breath removes the Kit scale cycle as well as keeping stabl
   function sample(breathingScale) {
     const doc = new JSDOM('<main></main>').window.document;
     t.after(() => doc.defaultView.close());
-    const body = createFigureBodyWithKit(kit, {
+    const body = createManagedFigureBody({
       root:doc.querySelector('main'),bounds:()=>({W:500,H:420,floorY:360,S:.7}),
       start:{x:250,facing:1},emit(){},sound(){},
     }, {figure:{draw(){},hits:[[100,150,10],[160,150,10]]},words:{},css:''}, {breathingScale});

@@ -1,202 +1,180 @@
-export const DRAG_FEEDBACK_BASE = .75;
+/**
+ * Figure 受管身体层：直接基于包内自带的 `./pet-body.js` 实例化，不依赖宿主传入的 `opts.kit`。
+ * 支持独立开关控制正面朝向、呼吸缩放、拖拽反馈、默认粒子、脚底阴影，
+ * 以及「默认底边 / 自由落点 / 定点挂件」与「可选贴靠边（窗口顶沿 / 屏幕左右侧边）+ 可选贴靠姿态」正交组合。
+ */
+import { createBody, DRAG_FEEDBACK_BASE, nextHandlingBlend } from './pet-body.js';
+
+export { DRAG_FEEDBACK_BASE, nextHandlingBlend };
+
+export const PLACEMENT_MODES = ['floor', 'free', 'pin'];
+export const RANDOM_BEHAVIOR_MODES = ['off', 'expressions', 'motions', 'both'];
+
+export function normalizePlacement(value) {
+  if (value === 'free' || value === 'pin') return value;
+  return 'floor';
+}
+
+export function normalizeWindowSnap(value, legacyPlacement) {
+  if (typeof value === 'boolean') return value;
+  return legacyPlacement === 'windows';
+}
+
+export function normalizeSnapEdges(snapEdges, windowSnap, legacyPlacement) {
+  const raw = snapEdges && typeof snapEdges === 'object' ? snapEdges : {};
+  const windowTop = typeof raw.windowTop === 'boolean'
+    ? raw.windowTop
+    : normalizeWindowSnap(windowSnap, legacyPlacement);
+  const screenSides = Boolean(raw.screenSides);
+  return { windowTop, screenSides };
+}
+
+export function normalizeSnapPose(value) {
+  if (typeof value !== 'string') return '';
+  const clean = value.trim().slice(0, 48);
+  return /^[a-z0-9][a-z0-9_-]{0,47}$/i.test(clean) ? clean : '';
+}
+
+export function normalizeIdleThrottle(value, fallback = false) {
+  return typeof value === 'boolean' ? value : Boolean(fallback);
+}
+
+export function normalizeRandomBehavior(value) {
+  const raw = value && typeof value === 'object' ? value : {};
+  const mode = RANDOM_BEHAVIOR_MODES.includes(raw.mode) ? raw.mode : 'off';
+  const sec = Number(raw.intervalSec);
+  const intervalSec = Number.isFinite(sec) ? Math.min(600, Math.max(5, Math.round(sec))) : 30;
+  return { mode, intervalSec };
+}
+
+export function normalizeGroundShadow(value) {
+  return value !== false;
+}
 
 export function normalizeDragFeedback(value) {
-  return typeof value === 'number' && value >= 0 && value <= 1.5 ? value : 1;
+  const n = Number(value);
+  return Number.isFinite(n) ? Math.min(1.5, Math.max(0, Math.round(n * 100) / 100)) : 1;
 }
 
-export function nextHandlingBlend(mode, current, dt) {
-  if (mode === 'drag' || mode === 'air' || mode === 'land' || (mode === 'dizzy' && current > .01)) return 1;
-  return current * Math.exp(-14 * Math.max(0, Number(dt) || 0));
-}
-
-// Keep Kit in charge of motion, input and hit tests across host versions.
-export function createFigureBodyWithKit(kit, host, opts, {
-  fixedFacing = false, breathingScale = true, dragFeedback,
+export function createManagedFigureBody(host, opts, {
+  fixedFacing = false,
+  breathingScale = true,
+  dragFeedback,
+  groundShadow = true,
+  kitParticles = true,
+  placement = 'floor',
+  windowSnap,
+  snapEdges,
+  snapPose = '',
 } = {}) {
-  if (!fixedFacing && breathingScale && dragFeedback === undefined) return kit.createBody(host, opts);
-  const figure = opts.figure;
-  const effects = breathingScale ? {} : { breathing: false };
-  let ownsFigure = false;
-  const candidate = kit.createBody(host, {
+  const rawPlacement = placement;
+  const mode = normalizePlacement(rawPlacement);
+  const edges = normalizeSnapEdges(snapEdges, windowSnap, rawPlacement);
+  const effectiveWindowTop = mode !== 'pin' && edges.windowTop;
+  const effectiveScreenSides = edges.screenSides;
+  const poseWord = normalizeSnapPose(snapPose);
+  const normalizedDrag = dragFeedback === undefined ? undefined : normalizeDragFeedback(dragFeedback);
+
+  const body = createBody(host, {
     ...opts,
-    bodyEffects: effects,
-    figure: Object.assign(Object.create(figure), {
-      dispose() { if (ownsFigure) figure.dispose?.(); },
-    }),
+    fixedFacing: Boolean(fixedFacing),
+    breathingScale: breathingScale !== false,
+    dragFeedback: normalizedDrag,
+    groundShadow: normalizeGroundShadow(groundShadow),
+    kitParticles: kitParticles !== false,
+    ground: mode === 'free' || mode === 'pin' ? 'free' : 'floor',
+    pinPlacement: mode === 'pin',
+    windowLedges: effectiveWindowTop,
+    ...(mode === 'pin' ? { roam: 'off' } : {}),
   });
-  const nativeDirectionalFrames = Boolean(candidate.layout().touchFrame);
-  const hasFacingOption = !fixedFacing || nativeDirectionalFrames;
-  const effectKeys = Object.keys(effects);
-  const supportsEffects = effectKeys.every(key => candidate.capabilities?.bodyEffects?.includes(key));
-  if ((dragFeedback === undefined && hasFacingOption && supportsEffects) || typeof kit.createPet !== 'function') {
-    ownsFigure = true;
-    if (effectKeys.length && supportsEffects) {
-      const set = candidate.set.bind(candidate);
-      candidate.set = state => set(state.bodyEffects
-        ? { ...state, bodyEffects: { ...state.bodyEffects, ...effects } } : state);
+
+  let sideDocked = null;
+  let poseApplied = false;
+  let wasDragging = false;
+
+  const checkScreenSideSnap = () => {
+    if (!effectiveScreenSides) return false;
+    const b = host.bounds?.() ?? { W: 800, S: 1 };
+    const S = Number.isFinite(b.S) && b.S > 0 ? b.S : 1;
+    const W = Number(b.W) || 800;
+    const l = body.layout();
+    if (!l || l.mode === 'drag') return false;
+    const leftDist = l.box.x;
+    const rightDist = W - (l.box.x + l.box.w);
+    const thresh = 28 * S;
+    if (leftDist <= thresh) {
+      const targetX = l.x - leftDist + 4 * S;
+      body.place(targetX, fixedFacing ? 1 : 1, l.y);
+      body.set({ hold: 3600 });
+      sideDocked = 'left';
+      return true;
     }
-    return candidate;
-  }
-  candidate.dispose();
-  return createTunedBody(kit, host, opts, {
-    fixedFacing: fixedFacing && !nativeDirectionalFrames,
-    nativeBreathing: effectKeys.length > 0 && supportsEffects,
-    breathingScale, dragFeedback,
-  });
-}
-
-function createTunedBody(kit, host, {figure, words, css, moves}, {
-  fixedFacing, nativeBreathing, breathingScale, dragFeedback,
-}) {
-  const doc = host.root.ownerDocument;
-  const style = doc.createElement('style');
-  style.textContent = `
-    svg.kit{position:absolute;inset:0;width:100%;height:100%;display:block;overflow:visible}
-    .shadow{fill:var(--shadow,rgba(27,22,38,.12))}
-    .tearf{fill:var(--tear,#5aaef0)}
-    .p-heart{stroke:var(--heart,#f0567a)}
-    .p-dust{stroke:var(--dust,#a39db0)}
-    .eye{stroke:var(--skin-eye,#00a870)}
-    ${css}
-  `;
-  doc.head.append(style);
-  const svg = doc.createElementNS('http://www.w3.org/2000/svg','svg');
-  svg.setAttribute('class','kit');
-  svg.setAttribute('aria-hidden','true');
-  svg.innerHTML = '<ellipse class="shadow" cx="0" cy="0" rx="0" ry="0"/><g></g><g></g>';
-  host.root.append(svg);
-  const [shadowEl, petG, fxG] = svg.children;
-  const start = host.start ?? {};
-  let dialogOpen = false, still = false;
-  const controlledFigure = breathingScale || nativeBreathing ? figure : Object.assign(Object.create(figure), {
-    draw(...args) {
-      removeBreathingScale(true);
-      figure.draw(...args);
-    },
-  });
-  const ctl = kit.createPet({shadowEl,petG,fxG}, {
-    figure:controlledFigure, words, skin:start.skin ?? null, startX:start.x, startY:start.y,
-    startZ:start.z, startFacing:start.facing, enter:start.enter,
-    ...(!breathingScale && {bodyEffects:{breathing:false}}),
-    bounds:host.bounds, onEvent:host.emit, sfx:{play:host.sound},
-    dialogOpen:() => dialogOpen, still:() => still,
-  });
-  const {pet} = ctl;
-  pet.facing = pet.faceVis = start.facing === -1 ? -1 : 1;
-
-  let breathingScaleRemoved = false, deformationBlend = 0;
-  function removeBreathingScale(draw) {
-    if (breathingScaleRemoved) return;
-    breathingScaleRemoved = true;
-    // Legacy Kit applies these multipliers to the whole figure, independent of Live2D.
-    const breath = Math.sin(ctl.time * (pet.mode === 'sleep' ? 1.7 : 2.4));
-    const xf = pet.xf;
-    xf.kx /= 1 - .009 * breath;
-    xf.ky /= 1 + .016 * breath;
-    if (draw) {
-      const { AX, AY, ax, ay, kx, ky, rot } = xf;
-      petG.setAttribute('transform', `translate(${AX} ${AY}) rotate(${rot}) scale(${kx.toFixed(4)} ${ky.toFixed(4)}) translate(${-ax} ${-ay})`);
+    if (rightDist <= thresh) {
+      const targetX = l.x + rightDist - 4 * S;
+      body.place(targetX, fixedFacing ? 1 : -1, l.y);
+      body.set({ hold: 3600 });
+      sideDocked = 'right';
+      return true;
     }
-  }
-
-  const body = {
-    step(dt, draw=true) {
-      ctl.step(dt);
-      breathingScaleRemoved = false;
-      const { faceVis, sq, stretch } = pet;
-      if (dragFeedback !== undefined) {
-        // Preserve the spring state, then scale just the two values used to draw.
-        deformationBlend = nextHandlingBlend(pet.mode, deformationBlend, dt);
-        const scale = DRAG_FEEDBACK_BASE * (1 + (dragFeedback - 1) * deformationBlend);
-        pet.sq = sq * scale;
-        pet.stretch = stretch * scale;
-      }
-      if (fixedFacing) {
-        figure.kitFacing = pet.facing;
-        pet.faceVis = 1;
-      }
-      try {
-        ctl.render(draw);
-        if (!breathingScale && !nativeBreathing && !draw) removeBreathingScale(false);
-      } finally {
-        pet.faceVis = faceVis;
-        pet.sq = sq;
-        pet.stretch = stretch;
-      }
-    },
-    layout:ctl.layout,
-    resize:ctl.resize,
-    do:ctl.doWord,
-    words:[...kit.KIT_EXPRESSIONS,...kit.KIT_MOTIONS,...Object.keys(words)],
-    walk:ctl.walkTo,
-    stopWalk:ctl.stopWalk,
-    move(args, id) {
-      if (args?.windowLedge === true) return ctl.climbWindow?.(id, !!args.run) ?? false;
-      const resolve = moves?.[args?.to];
-      const point = typeof resolve === 'function' ? resolve(args.params ?? {}, { ...host.bounds(), ...ctl.bounds }) : null;
-      return !!point && ctl.walkTo(point.x, !!args.run, id, point.y);
-    },
-    pointer(type, point) {
-      if (type === 'down') return ctl.pointerDown(point);
-      if (type === 'move') return ctl.pointerMove(point);
-      if (type === 'up') return ctl.pointerUp(point);
-      if (type === 'cancel') return ctl.pointerUp({ ...point, cancelled: true });
-      if (type === 'leave') return ctl.pointerLeave();
-      if (type === 'shake') return ctl.shake?.();
-    },
-    drop:ctl.dropAt,
-    shift:ctl.shiftDrag,
-    place(x, facing, y, settle = false, z) {
-      if (pet.mode === 'drag' || pet.mode === 'air') {
-        if (!settle || !ctl.settle) return;
-        ctl.doWord('stand');
-        ctl.settle();
-      }
-      if (settle && (pet.mode === 'walk' || pet.mode === 'run')) ctl.settle?.();
-      ctl.clearWindowSupport?.();
-      ctl.setDepth?.(z);
-      const {minX,maxX,minY,floorY} = ctl.bounds;
-      pet.x = pet.target = kit.clamp(x,minX,maxX);
-      if (ctl.freeGround && Number.isFinite(y)) pet.gy = pet.targetY = pet.fy = kit.clamp(y,minY,floorY);
-      if (facing === 1 || facing === -1) pet.facing = pet.faceVis = facing;
-    },
-    set(state) {
-      if (typeof state.bounds?.freeGround === 'boolean') ctl.setFreeGround?.(state.bounds.freeGround);
-      if (Object.hasOwn(state, 'desktopWindows')) ctl.setDesktopWindows?.(state.desktopWindows);
-      if (state.bodyEffects) ctl.setBodyEffects?.(breathingScale ? state.bodyEffects : { ...state.bodyEffects, breathing:false });
-      if (state.roam) ctl.setRoam(state.roam);
-      if (typeof state.hold === 'number') ctl.holdRoam(state.hold);
-      if (typeof state.dialogOpen === 'boolean') dialogOpen = state.dialogOpen;
-      if (typeof state.still === 'boolean') still = state.still;
-      if (typeof state.listening === 'boolean') ctl.setListening(state.listening);
-      if (typeof state.thinking === 'boolean') ctl.setThinking(state.thinking);
-      if (typeof state.thoughtShown === 'boolean') ctl.setThoughtShown(state.thoughtShown);
-      if ('status' in state) ctl.setStatus(state.status);
-      if (state.skin) ctl.setSkin(state.skin);
-      if (state.theme) doc.documentElement.dataset.theme = state.theme;
-    },
-    cue(kind) {
-      if (kind === 'perk') { pet.sqv += .6; ctl.setExpr('surprised',.5); }
-      else if (kind === 'heard') pet.sqv += .9;
-      else if (kind === 'cheer') ctl.setExpr('happy');
-      else if (kind === 'bounce') pet.sqv += 1.2;
-    },
-    talk:ctl.talk,
-    setScheme:(id, opts) => figure.setScheme?.(id, opts),
-    get z() { return figure.colors?.z ?? null; },
-    dispose() { figure.dispose?.(); svg.remove(); style.remove(); },
+    return false;
   };
-  if (ctl.bodyEffects) {
-    body.capabilities = { bodyEffects:Object.keys(ctl.bodyEffects), speech:{pulse:true,release:true} };
-    Object.defineProperties(body, {
-      bodyEffects:{ get:() => ctl.bodyEffects },
-      speechState:{ get:() => ({ pulse:pet.talkK }) },
-    });
-    body.speech = command => {
-      if (command?.kind === 'pulse') ctl.talk();
-      else if (command?.kind === 'release') ctl.releaseSpeech();
-      else throw new TypeError('Unknown body speech command');
-    };
+
+  const syncDockPose = () => {
+    if (!poseWord) return;
+    const l = body.layout();
+    if (l.mode === 'drag') {
+      if (poseApplied) {
+        poseApplied = false;
+      }
+      sideDocked = null;
+      return;
+    }
+    const b = host.bounds?.() ?? { floorY: 600 };
+    const onWindowLedge = effectiveWindowTop && mode !== 'pin'
+      && l.mode !== 'air' && Number.isFinite(l.y) && Math.abs(l.y - b.floorY) > 6
+      && (b.ledges ?? []).some((lg) => Math.abs(lg.y - l.y) <= 4 && l.x >= lg.x0 - 8 && l.x <= lg.x1 + 8);
+    const docked = Boolean(sideDocked || onWindowLedge);
+    if (docked && !poseApplied && l.mode === 'idle') {
+      poseApplied = true;
+      body.do(poseWord);
+    } else if (!docked && poseApplied) {
+      poseApplied = false;
+      if (poseWord === 'sit' || poseWord === 'sleep') body.do('stand');
+      else body.do('neutral');
+    }
+  };
+
+  const basePointer = body.pointer.bind(body);
+  body.pointer = (type, p) => {
+    if (type === 'down') wasDragging = false;
+    const draggingBefore = body.layout().mode === 'drag';
+    basePointer(type, p);
+    if (type === 'move' && (draggingBefore || body.layout().mode === 'drag')) {
+      wasDragging = true;
+      sideDocked = null;
+    }
+    if (type === 'up' && (wasDragging || draggingBefore)) {
+      wasDragging = false;
+      checkScreenSideSnap();
+    }
+  };
+
+  const baseDrop = body.drop.bind(body);
+  body.drop = (p) => {
+    sideDocked = null;
+    baseDrop(p);
+    checkScreenSideSnap();
+  };
+
+  const baseStep = body.step.bind(body);
+  body.step = (dt, draw = true) => {
+    baseStep(dt, draw);
+    if (poseWord) syncDockPose();
+  };
+
+  if (mode === 'pin') {
+    const baseSet = body.set.bind(body);
+    body.set = (state) => baseSet(state && typeof state === 'object' ? { ...state, roam: 'off' } : state);
   }
   return body;
 }

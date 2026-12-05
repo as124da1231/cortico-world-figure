@@ -539,7 +539,7 @@ test('real model: scan, Core verification, packing, cover and installation', { s
   assert.match(await readFile(profilePath, 'utf8'), /breathingScale: false,/);
   assert.equal((await inv('detail', [buildId])).dragFeedback,1.25);
   assert.match(await readFile(profilePath, 'utf8'), /dragFeedback: 1\.25,/);
-  assert.match(await readFile(join(installed.state.install.target, 'backends', 'click-reaction.js'), 'utf8'), /setClickReaction/);
+  assert.match(await readFile(join(installed.state.install.target, 'backends', 'click-reaction.js'), 'utf8'), /createPokeHandler/);
   assert.match(await readFile(join(installed.state.install.target, 'backends', 'emotion-style.js'), 'utf8'), /"native"/);
   assert.equal((await readdir(join(root, 'figure-backups'))).length, 1);
   await inv('edit', [buildId, {idleBreath:true,clickReaction:'none'}]);

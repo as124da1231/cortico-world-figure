@@ -104,6 +104,16 @@ addEventListener('message', async (e) => {
       reportPreview=true;
     } else if (m.t === 'preview-info' && body) {
       reportPreview=true;
+    } else if (m.t === 'preview-hit-areas' && body) {
+      post({ t: 'preview-hit-areas', hitAreas: globalThis.__l2dPreview?.hitAreas?.() ?? [] });
+    } else if (m.t === 'preview-hover-drawable' && body) {
+      post({ t: 'preview-hovered-drawable', reqId: m.reqId, hovered: globalThis.__l2dPreview?.hoverDrawable?.(m.x, m.y) ?? null });
+    } else if (m.t === 'preview-pick-drawable' && body) {
+      post({ t: 'preview-picked-drawable', reqId: m.reqId, picked: globalThis.__l2dPreview?.pickDrawable?.(m.x, m.y) ?? null });
+    } else if (m.t === 'preview-stage-to-logo' && body) {
+      post({ t: 'preview-logo-point', reqId: m.reqId, point: globalThis.__l2dPreview?.stageToLogo?.(m.x, m.y) ?? [128, 128] });
+    } else if (m.t === 'preview-highlight-part' && body) {
+      globalThis.__l2dPreview?.highlightPart?.(m.part ?? null);
     } else if (!body) {
       // calls that come before the body is ready have nothing to act on
     } else if (m.t === 'tick') {

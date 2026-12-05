@@ -44,6 +44,8 @@ export interface BrowserDraft {
   disabledWords?: string[];
   clickPool?: string[];
   grabReaction?: { mode: string; word?: string; pool: string[] };
+  touchParts?: unknown[];
+  presets?: unknown[];
 }
 
 interface EditorOwner {
@@ -63,7 +65,7 @@ interface EditorOptions {
   draft?: BrowserDraft;
   setDraft?(draft?: BrowserDraft): void;
   keepAlive(): void;
-  save(bindings: unknown[], wardrobe: unknown[], disabledWords?: string[], clickPool?: string[], grabReaction?: BrowserDraft['grabReaction']): Promise<unknown>;
+  save(bindings: unknown[], wardrobe: unknown[], disabledWords?: string[], clickPool?: string[], grabReaction?: BrowserDraft['grabReaction'], touchParts?: unknown[], presets?: unknown[]): Promise<unknown>;
   skipImages(): Promise<unknown>;
   progress?(): { stage: string | null };
   close(): Promise<void>;
@@ -102,6 +104,7 @@ export async function serveBrowserEditor(opts: EditorOptions): Promise<BrowserEd
     Promise.all([
       join(opts.workbench, 'pack/backends/wardrobe-slots.js'),
       join(opts.workbench, 'pack/backends/native-combination.js'),
+      join(opts.workbench, 'pack/backends/click-reaction.js'),
       new URL('manual.js', WEB),
     ].map(file => readFile(file, 'utf8'))),
     readFile(new URL('styles.css', WEB), 'utf8'),
@@ -160,7 +163,13 @@ export async function serveBrowserEditor(opts: EditorOptions): Promise<BrowserEd
     && (value.grabReaction === undefined || value.grabReaction != null
       && ['native','fixed','random'].includes(value.grabReaction.mode)
       && (value.grabReaction.word === undefined || typeof value.grabReaction.word === 'string' && value.grabReaction.word.length <= 32)
-      && Array.isArray(value.grabReaction.pool) && isWordList(value.grabReaction.pool));
+      && Array.isArray(value.grabReaction.pool) && isWordList(value.grabReaction.pool))
+    && (value.touchParts === undefined || Array.isArray(value.touchParts)
+      && value.touchParts.length <= 32
+      && value.touchParts.every(p => p != null && typeof p === 'object' && !Array.isArray(p)))
+    && (value.presets === undefined || Array.isArray(value.presets)
+      && value.presets.length <= 24
+      && value.presets.every(p => p != null && typeof p === 'object' && !Array.isArray(p)));
 
   function detach(current: EditorOwner) {
     if (closing || owner !== current || current.reconnectable) return;
@@ -324,7 +333,15 @@ export async function serveBrowserEditor(opts: EditorOptions): Promise<BrowserEd
       if (closing || owner !== current || !current.stream) return expired(res);
       const id = body?.id;
       if (!isDraft(body) || typeof id !== 'string' || !/^[a-f0-9-]{36}$/i.test(id)) throw Error('编辑内容无效');
-      const value = { bindings: body.bindings, wardrobe: body.wardrobe, disabledWords: body.disabledWords, clickPool: body.clickPool, grabReaction: body.grabReaction };
+      const value = {
+        bindings: body.bindings,
+        wardrobe: body.wardrobe,
+        disabledWords: body.disabledWords,
+        clickPool: body.clickPool,
+        grabReaction: body.grabReaction,
+        touchParts: body.touchParts,
+        presets: body.presets,
+      };
       const digest = createHash('sha256').update(JSON.stringify(value)).digest('hex');
       const previous = receipt ?? saving;
       if (previous) {
@@ -335,7 +352,7 @@ export async function serveBrowserEditor(opts: EditorOptions): Promise<BrowserEd
         return;
       }
       stage(value);
-      const promise = Promise.resolve().then(() => opts.save(value.bindings, value.wardrobe, value.disabledWords, value.clickPool, value.grabReaction));
+      const promise = Promise.resolve().then(() => opts.save(value.bindings, value.wardrobe, value.disabledWords, value.clickPool, value.grabReaction, value.touchParts, value.presets));
       saving = { id, digest, promise };
       try {
         const result = await promise;

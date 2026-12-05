@@ -7,6 +7,8 @@ const idPattern = /^[a-z0-9][a-z0-9-]{0,31}$/;
 const optionPattern = /^[a-z0-9]{1,24}$/;
 const wordBreak = /[,，、\s【】<>＜＞]/;
 const soundName = /^[a-z][a-zA-Z0-9-]{0,31}$/;
+const soundRepeats = new Set(['overlap', 'restart', 'finish']);
+const partIdPattern = /^[a-z][a-zA-Z0-9_-]{0,31}$/;
 const moveParam = /^[a-z][a-zA-Z0-9]{0,23}$/;
 const defaultMoves = new Set(['left', 'center', 'right', 'cursor']);
 const record = (value: unknown): Record<string, unknown> | null =>
@@ -86,6 +88,29 @@ export async function readPackManifest(root: string): Promise<Manifest> {
       if (sound.volume !== undefined && (typeof sound.volume !== 'number' || !(sound.volume >= 0 && sound.volume <= 1))) {
         throw Error('形象音效音量无效');
       }
+      if (sound.repeat !== undefined && (typeof sound.repeat !== 'string' || !soundRepeats.has(sound.repeat))) {
+        throw Error('形象音效重复策略无效');
+      }
+    }
+  }
+  if (m.parts !== undefined) {
+    if (!Array.isArray(m.parts)) throw Error('parts 应为数组');
+    const seenParts = new Set<string>();
+    for (const item of m.parts) {
+      const part = record(item);
+      if (!part || typeof part.id !== 'string' || !partIdPattern.test(part.id) || seenParts.has(part.id) || !hasNames(part.name)) {
+        throw Error('形象部位声明无效');
+      }
+      seenParts.add(part.id);
+    }
+  }
+  if (m.intrinsicScale !== undefined && (typeof m.intrinsicScale !== 'number' || !Number.isFinite(m.intrinsicScale) || m.intrinsicScale < 1 || m.intrinsicScale > 4)) {
+    throw Error('intrinsicScale 须在 1 至 4 之间');
+  }
+  if (m.effects !== undefined) {
+    const fx = record(m.effects);
+    if (!fx || (fx.reach !== undefined && (typeof fx.reach !== 'number' || !Number.isFinite(fx.reach) || fx.reach < 0 || fx.reach > 2))) {
+      throw Error('effects.reach 须在 0 至 2 之间');
     }
   }
   if (m.moves !== undefined) {

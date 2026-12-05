@@ -1,13 +1,10 @@
 /**
- * 入口：按 skin 选的模型，交给 Live2D 后端（该后端挂在 kit 上）。
+ * 入口：按 skin 选的模型，交给 Live2D 后端（固定使用包内自带的可控身体层与词表常量）。
  *
  * 模型清单来自 models/index.js（由 tools/convert.mjs 生成），
  * 加模型只要往 models/ 里再丢一份、并在 figure.json 的 axes 里加个选项。
  */
-export async function createFigureBody(base, opts) {
-  const { kit } = opts;
-  if (!kit) throw new Error('缺 kit：Live2D 后端需要 kit.createBody');
-
+export async function createFigureBody(base, opts = {}) {
   const { models } = await import('./models/index.js');
   const first = Object.keys(models)[0];
 
@@ -23,7 +20,7 @@ export async function createFigureBody(base, opts) {
   }
 
   const { createLive2DBody } = await import('./backends/live2d.js');
-  return createLive2DBody(base, opts, entry, kit);
+  return createLive2DBody(base, opts, entry);
 }
 
 const coreScripts = new Map();

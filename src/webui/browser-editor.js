@@ -15,6 +15,8 @@ function createStudioPreview() {
   let initialized = false, rendered = false, paused = false, waiting = false;
   let previousTime = 0, revision = 0;
   let zoom = 1, panX = 0, panY = 0, drag = null;
+  let pickTool = null, drawBoxDrag = null, drawRectEl = null, hoverBadgeEl = null, hoverBusy = false, reqCounter = 0;
+  const pendingQueries = new Map();
   const side = 720;
   const bounds = { W: side, H: side, floorY: side * .89, S: side * .76 / 256 };
   const scene = new URL('scene/', location.href);
@@ -63,19 +65,115 @@ function createStudioPreview() {
       const delta = Math.max(-120, Math.min(120, event.deltaY * unit));
       zoomTo(zoom * Math.exp(-delta / 620), event.clientX - rect.left - rect.width / 2, event.clientY - rect.top - rect.height / 2);
     }, { passive: false });
+    function clientToStage(clientX, clientY) {
+      if (!frame) return [side / 2, side / 2];
+      const r = frame.getBoundingClientRect();
+      if (!r.width || !r.height) return [side / 2, side / 2];
+      return [
+        Math.max(0, Math.min(side, (clientX - r.left) / r.width * side)),
+        Math.max(0, Math.min(side, (clientY - r.top) / r.height * side)),
+      ];
+    }
+    function queryScene(type, payload) {
+      if (!frame || !initialized) return Promise.resolve(null);
+      const reqId = ++reqCounter;
+      return new Promise(resolve => {
+        const timer = setTimeout(() => { pendingQueries.delete(reqId); resolve(null); }, 2000);
+        pendingQueries.set(reqId, value => { clearTimeout(timer); resolve(value); });
+        send({ t: type, reqId, ...payload });
+      });
+    }
     gallery.onpointerdown = event => {
-      if (event.button !== 0 || drag) return;
+      if (event.button !== 0 || drag || drawBoxDrag) return;
+      if (pickTool?.mode === 'mesh') {
+        event.preventDefault();
+        const [sx, sy] = clientToStage(event.clientX, event.clientY);
+        void queryScene('preview-pick-drawable', { x: sx, y: sy }).then(picked => {
+          pickTool?.onPicked?.(picked);
+        });
+        return;
+      }
+      if (pickTool?.mode === 'box') {
+        event.preventDefault();
+        const gRect = gallery.getBoundingClientRect();
+        drawBoxDrag = { id: event.pointerId, x0: event.clientX, y0: event.clientY, x1: event.clientX, y1: event.clientY, gRect };
+        gallery.setPointerCapture(event.pointerId);
+        if (!drawRectEl) {
+          drawRectEl = studioElement('div', 'figure-stage-draw-box');
+          gallery.appendChild(drawRectEl);
+        }
+        drawRectEl.style.left = (event.clientX - gRect.left) + 'px';
+        drawRectEl.style.top = (event.clientY - gRect.top) + 'px';
+        drawRectEl.style.width = '0px';
+        drawRectEl.style.height = '0px';
+        return;
+      }
       drag = { id: event.pointerId, x: event.clientX, y: event.clientY, panX, panY };
       gallery.setPointerCapture(event.pointerId);
       gallery.setAttribute('data-dragging', '');
     };
     gallery.onpointermove = event => {
+      if (drawBoxDrag?.id === event.pointerId) {
+        drawBoxDrag.x1 = event.clientX;
+        drawBoxDrag.y1 = event.clientY;
+        const { gRect, x0, y0, x1, y1 } = drawBoxDrag;
+        if (drawRectEl) {
+          drawRectEl.style.left = (Math.min(x0, x1) - gRect.left) + 'px';
+          drawRectEl.style.top = (Math.min(y0, y1) - gRect.top) + 'px';
+          drawRectEl.style.width = Math.abs(x1 - x0) + 'px';
+          drawRectEl.style.height = Math.abs(y1 - y0) + 'px';
+        }
+        return;
+      }
+      if (pickTool?.mode === 'mesh' && !drag) {
+        if (!hoverBusy) {
+          hoverBusy = true;
+          const [sx, sy] = clientToStage(event.clientX, event.clientY);
+          void queryScene('preview-hover-drawable', { x: sx, y: sy }).then(hovered => {
+            hoverBusy = false;
+            if (!pickTool || pickTool.mode !== 'mesh') return;
+            if (hovered?.drawableId) {
+              if (!hoverBadgeEl) {
+                hoverBadgeEl = studioElement('div', 'figure-mesh-hover-badge');
+                gallery.appendChild(hoverBadgeEl);
+              }
+              hoverBadgeEl.textContent = studioText(`网格：${hovered.drawableId}（点击切换）`, `Mesh: ${hovered.drawableId} (click to toggle)`);
+              hoverBadgeEl.hidden = false;
+            } else if (hoverBadgeEl) {
+              hoverBadgeEl.hidden = true;
+            }
+            pickTool?.onHover?.(hovered);
+          });
+        }
+        return;
+      }
       if (drag?.id !== event.pointerId) return;
       panX = drag.panX + event.clientX - drag.x;
       panY = drag.panY + event.clientY - drag.y;
       applyView();
     };
+    gallery.onpointerleave = () => {
+      if (hoverBadgeEl) hoverBadgeEl.hidden = true;
+      if (initialized) send({ t: 'preview-hover-drawable', reqId: 0, x: NaN, y: NaN });
+    };
     const endDrag = event => {
+      if (drawBoxDrag?.id === event.pointerId) {
+        const finished = drawBoxDrag;
+        drawBoxDrag = null;
+        drawRectEl?.remove();
+        drawRectEl = null;
+        if (event.type === 'pointerup' && Math.hypot(finished.x1 - finished.x0, finished.y1 - finished.y0) >= 8) {
+          const [sx0, sy0] = clientToStage(finished.x0, finished.y0);
+          const [sx1, sy1] = clientToStage(finished.x1, finished.y1);
+          void Promise.all([
+            queryScene('preview-stage-to-logo', { x: sx0, y: sy0 }),
+            queryScene('preview-stage-to-logo', { x: sx1, y: sy1 }),
+          ]).then(([p0, p1]) => {
+            if (p0 && p1) pickTool?.onBox?.([p0[0], p0[1], p1[0], p1[1]]);
+          });
+        }
+        return;
+      }
       if (drag?.id !== event.pointerId) return;
       drag = null;
       gallery.removeAttribute('data-dragging');
@@ -168,6 +266,15 @@ function createStudioPreview() {
         finishBoot?.();
         finishBoot = failBoot = null;
       }
+    } else if (message?.t === 'preview-hovered-drawable') {
+      pendingQueries.get(message.reqId)?.(message.hovered ?? null);
+      pendingQueries.delete(message.reqId);
+    } else if (message?.t === 'preview-picked-drawable') {
+      pendingQueries.get(message.reqId)?.(message.picked ?? null);
+      pendingQueries.delete(message.reqId);
+    } else if (message?.t === 'preview-logo-point') {
+      pendingQueries.get(message.reqId)?.(message.point ?? null);
+      pendingQueries.delete(message.reqId);
     } else if (message?.t === 'error') {
       failed(String(message.message || studioText('模型加载失败', 'Model loading failed')));
     }
@@ -233,8 +340,25 @@ function createStudioPreview() {
       });
       resume();
     },
+    setPickTool(tool) {
+      pickTool = tool || null;
+      if (gallery) {
+        if (pickTool) gallery.dataset.pickMode = pickTool.mode;
+        else delete gallery.dataset.pickMode;
+      }
+      if (!pickTool) {
+        drawRectEl?.remove(); drawRectEl = null; drawBoxDrag = null;
+        if (hoverBadgeEl) hoverBadgeEl.hidden = true;
+        if (initialized) send({ t: 'preview-hover-drawable', reqId: 0, x: NaN, y: NaN });
+      }
+    },
+    highlightPart(part) {
+      if (initialized) send({ t: 'preview-highlight-part', part: part || null });
+    },
     dispose() {
       revision++;
+      for (const resolve of pendingQueries.values()) resolve(null);
+      pendingQueries.clear();
       observer?.disconnect();
       window.removeEventListener('message', receive);
       disposeFrame();
@@ -407,7 +531,7 @@ async function startStudio() {
       if (method === 'manualSkipImages') return studioRequest('skip-images', {}, current.owner);
       if (method === 'manualSaveProgress') return studioRequest('save-progress', undefined, current.owner);
       if (method === 'manualSave') {
-        const value = { bindings: args[1], wardrobe: args[2], disabledWords: args[3], clickPool: args[4], grabReaction: args[5] };
+        const value = { bindings: args[1], wardrobe: args[2], disabledWords: args[3], clickPool: args[4], grabReaction: args[5], ...(args[6] !== undefined ? { touchParts: args[6] } : {}), ...(args[7] !== undefined ? { presets: args[7] } : {}) };
         const fingerprint = JSON.stringify(value);
         if (submission?.fingerprint !== fingerprint) submission = { id: crypto.randomUUID(), fingerprint };
         const body = { ...value, id: submission.id };

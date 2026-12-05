@@ -199,10 +199,11 @@ async function findModels(root: string, depth: number, rejected: ReadonlyMap<str
   const files = entries.filter((e) => e.isFile()).map((e) => e.name.toLowerCase());
   if (files.includes('figure.json') && !rejected.has(pathKey(here))) return [];
   if (files.some(n => n.endsWith('.model3.json'))) return [rel];
-  if (depth === 0) return [];
+  const nextDepth = files.includes('config.json') ? Math.max(depth, 2) : depth - 1;
+  if (depth <= 0 && !files.includes('config.json')) return [];
   const found: string[] = [];
   for (const e of entries) {
-    if (e.isDirectory()) found.push(...await findModels(root, depth - 1, rejected, rel ? `${rel}/${e.name}` : e.name));
+    if (e.isDirectory()) found.push(...await findModels(root, nextDepth, rejected, rel ? `${rel}/${e.name}` : e.name));
   }
   return found;
 }
@@ -239,6 +240,12 @@ export async function thumbOf(dir: string, file: unknown): Promise<string | null
  * 同名先备份（与打包产物安装走同一套 backups 目录）。
  */
 const workbenchDir = join(import.meta.dirname, '..', 'workbench');
+
+const MVER_MODE_TITLES: Record<string, string> = {
+  standard: '标准键鼠',
+  keyboard: '纯键盘',
+  gamepad: '手柄',
+};
 
 export class PackImporter {
   private currentToken: string | undefined;
@@ -483,7 +490,11 @@ export class PackImporter {
           && (!entryFile || entry.name === entryFile));
         if (!variants.length) continue;
         const recovery = [...rejected.values()].find(pack => containsPath(pack.full, full));
-        const info=await dirInfo(full).catch(()=>({bytes:0,files:0}));
+        const modeFolder = basename(dirname(full)).toLowerCase();
+        const isMverSub = basename(full).toLowerCase() === 'cat_model'
+          && Object.hasOwn(MVER_MODE_TITLES, modeFolder)
+          && existsSync(join(dirname(dirname(full)), 'config.json'));
+        const info = await dirInfo(isMverSub ? dirname(full) : full).catch(() => ({ bytes: 0, files: 0 }));
         for (const [index, entry] of variants.entries()) {
           if (recovery) {
             try { await scanModel(workbenchDir, full, entry.name); }
@@ -495,7 +506,10 @@ export class PackImporter {
           }
           const key = index === 0 ? dir : `${dir}:${entry.name}`;
           paths.set(key, full);
-          models.push({ dir: key, file: entry.name, title: entry.name.replace(/\.model3\.json$/i, ''), ...info, installed: null });
+          const baseTitle = isMverSub
+            ? `${basename(dirname(dirname(full)))} · ${MVER_MODE_TITLES[modeFolder]}`
+            : entry.name.replace(/\.model3\.json$/i, '');
+          models.push({ dir: key, file: entry.name, title: baseTitle, ...info, installed: null });
         }
       }
 
