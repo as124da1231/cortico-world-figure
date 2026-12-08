@@ -725,12 +725,6 @@
   outline:2px solid var(--l2d-accent);outline-offset:2px;
 }
 
-
-.l2d-workshop-actions{display:flex;align-items:center;flex-wrap:wrap;gap:10px 14px}
-.l2d-workshop-actions .sh-desc{margin:0}
-.l2d-workshop-actions .l2d-workshop-link{text-decoration:none}
-.l2d-workshop-actions .l2d-workshop-link:focus-visible{outline:2px solid var(--l2d-focus,var(--l2d-accent));outline-offset:2px}
-
 .l2d-config-page.l2d-voice-page{
   display:grid;gap:14px;container:l2d-voice/inline-size;
   --l2d-accent:var(--accent,#4059f5);

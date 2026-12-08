@@ -48,8 +48,8 @@
         "displayName": "Live2D One-Click Install"
       }
     },
-    "webUiClient": "dist/webui-d6c991125cd7.js",
-    "webUiStyle": "dist/webui-c78a89399c2a.css",
+    "webUiClient": "dist/webui-149f9e40f0b7.js",
+    "webUiStyle": "dist/webui-d0c940704834.css",
     "describe": "describe.json"
   },
   "files": [

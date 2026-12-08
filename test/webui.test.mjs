@@ -59,7 +59,7 @@ async function mount(t, opts = {}) {
       return { builds: opts.builds ?? [] };
     },
   };
-  const handle = await (opts.workshop ? panel.panels.workshop : opts.voice ? panel.panels.voice : opts.effects ? panel.panels.effects : opts.configuration ? panel.panels.settings : panel.panels.workbench).mount(ctx);
+  const handle = await (opts.voice ? panel.panels.voice : opts.effects ? panel.panels.effects : opts.configuration ? panel.panels.settings : panel.panels.workbench).mount(ctx);
   t.after(() => { handle.dispose(); dom.window.close(); });
   await tick();
   const button = (label) => [...document.querySelectorAll('button')].find((b) => b.textContent === label || b.getAttribute('aria-label') === label);
@@ -86,28 +86,6 @@ test('Figure panels and version headers wait for their stylesheet inside the ass
     assert.equal(root.style.display, '');
     handle.dispose();
   }
-});
-
-test('the FFA Hub link belongs to its own Figure panel and local import stays separate', async t => {
-  const {root,dom,calls,handle} = await mount(t, {workshop:true, providerHeader:true, fetch:() => { throw new Error('offline'); }});
-  const panel = root.querySelector('.l2d-workshop-page');
-  const link = panel.querySelector('a.l2d-workshop-link');
-  assert.ok([...panel.querySelectorAll('.sh-desc')].some(node => node.textContent === '投稿包不得包含 Cubism Core、Cubism Framework、着色器及其打包副本。'));
-  assert.equal(link.textContent, '在浏览器打开工坊');
-  assert.equal(link.href, 'https://8.148.13.225:8443/?page=figure');
-  assert.equal(link.target, '_blank');
-  assert.ok(link.relList.contains('noopener'));
-  assert.ok(link.relList.contains('noreferrer'));
-  assert.ok(root.querySelector('.l2d-panel-version .l2d-version-corner'));
-  assert.equal(dom.window.document.querySelector('.providerchrome a'), null);
-  assert.deepEqual(calls.map(call => call.method), ['core']);
-  handle.dispose();
-  assert.equal(root.children.length, 0);
-
-  const local = await mount(t, {providerHeader:true, fetch:() => { throw new Error('offline'); }});
-  assert.equal(local.root.querySelector('.l2d-workshop-link'), null);
-  assert.ok(local.button('导入文件夹'));
-  assert.ok(local.button('导入 ZIP'));
 });
 
 test('primary configuration uses the shared gear form and auto-saves only changed fields', async t => {

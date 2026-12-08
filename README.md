@@ -2,7 +2,7 @@
 
 把自己的 **Live2D 或 BongoCat 模型**变成 Coo / Coopanion 桌宠。拖入模型文件夹或 ZIP（包括旧版 `Bongo-Cat-Mver` 素材包），就能快速打包并安装。普通 Live2D 支持通用动作自动适配、多栏装扮与套装预设编辑；BongoCat 采用独立的无 Pixi 原生轻量驱动与专属挂件管理面板。
 
-[下载 GitHub 发行包](https://github.com/as124da1231/cortico-world-figure/releases/latest) · [更新记录](CHANGELOG.md) · [问题反馈](https://github.com/as124da1231/cortico-world-figure/issues) · [爱发电](https://afdian.com/a/coo-desktop-workshop)
+[下载 GitHub 发行包](https://github.com/as124da1231/cortico-world-figure/releases/latest) · [更新记录](CHANGELOG.md) · [问题反馈](https://github.com/as124da1231/cortico-world-figure/issues)
 
 ## 安装
 
@@ -21,7 +21,7 @@
 
 两种方式都需要重启 Coo，再从高级模式打开扩展。Figure 使用当前 Cortico World API 6，完整流程在 Windows 验证。生成封面和实时编辑需要本机 Chrome、Edge 或 Chromium。
 
-**首次使用 Live2D**　从「须知」阅读形象分发说明，再确认 Live2D Core 和 SDK 许可。Figure 校验固定版本的官方下载，在本机准备并缓存运行组件。已有确认和可用缓存会复用，缺失组件会补齐。
+**首次使用 Live2D**　从「须知」阅读形象分发说明，再确认 Live2D Core 和 SDK 许可。Figure 校验固定版本的官方下载，在本机准备并缓存运行组件。已有确认和可用缓存会复用，缺失组件会补齐。Figure 仅为空壳运行与适配容器，不内置任何第三方模型资产；导入的 Live2D 或 BongoCat 模型须由用户自行确保已获原著作权人授权，严禁导入解包或违约提取资产。
 
 ## 一、导入、打包和穿戴
 
@@ -30,14 +30,6 @@
 3. 在 Coo「装扮」里穿戴。重装已有形象后，先切到另一只再切回来，Coo 会重新读取形象文件。
 
 超过 32 MB 的 ZIP 请解压后导入文件夹。Figure 保留原始模型文件，替换已安装的同 ID 形象会保留备份。安装失败时可以从原卡重新尝试。
-
-### FFA Hub 素材工坊
-
-在 Figure 的「素材工坊」页点「在浏览器打开工坊」，登录 FFA Hub 后可搜索、浏览、下载或投稿。上传时由你选择文件。工作台的导入、适配、打包和安装可以离线使用。
-
-工坊接收有再分发权的 Live2D、BongoCat 原始模型素材。可提交 ZIP、`.figure.zip`、`.tar.gz`，上传上限为 128 MiB，解包上限为 512 MiB。模型及引用的贴图需要齐全，可附许可文本和封面。素材通过结构检查和人工审核后发布。投稿包不得包含 Cubism Core、Cubism Framework、着色器及其打包副本。
-
-工坊下载的 `.figure.zip` 可用工作台的「导入 ZIP」打开。超过导入上限的包可以解压后选「导入文件夹」。
 
 ## 二、适配动作、装扮预设与 BongoCat 专属管理
 
@@ -103,6 +95,6 @@ npm run check
 npm test
 ```
 
-Figure 自有代码采用 **AGPL-3.0-or-later**，Steamworks 附加许可见 [LICENSE](LICENSE)。第三方组件与用户模型各自适用其原许可，来源见 [NOTICE](NOTICE) 和 [workbench/NOTICE](workbench/NOTICE)。扩展发行包只附 Live2D 许可文本，Core、Framework 和着色器由用户确认后在本机准备。生成的 Live2D 形象包含运行组件，仅供本机使用。
+Figure 自有代码采用 **AGPL-3.0-or-later**（完整许可证原文见 [LICENSE](LICENSE)，AGPL v3 第 7 条附加许可与第三方组件归属见 [NOTICE](NOTICE) 和 [workbench/NOTICE](workbench/NOTICE)）。第三方组件与用户模型各自适用其原许可。扩展发行包只附 Live2D 许可文本，不内置任何第三方模型；Core、Framework 和着色器由用户确认许可后在本机准备。生成的 Live2D 形象包包含专有运行组件，受 Live2D 许可约束，仅供本机使用，严禁上传、分享或再次分发。
 
 由 [as124da1231](https://github.com/as124da1231) 维护。

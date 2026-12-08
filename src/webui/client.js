@@ -6,8 +6,8 @@
  * 原始模型打包、现成形象包入库，均保留卡片上的安装操作。
  */
 const NOTICE_TEXT = {
-  zh: 'Live2D 运行组件从官方来源获取并保存在本机。生成的 Live2D 形象包包含 Cubism Core、Framework 和着色器，仅供本机使用。请保留模型、贴图和第三方组件各自的许可。',
-  en: 'Live2D runtime components are obtained from official sources and stored locally. Generated Live2D figure packs include Cubism Core, Framework and shaders for local use only. Keep the licenses for models, textures and third-party components.',
+  zh: '本扩展仅为空壳运行与适配容器，不内置任何第三方模型；导入模型须自行确保已获原著作权人授权，严禁导入解包或违约提取资产。Live2D 运行组件从官方来源获取并保存在本机。生成的 Live2D 形象包包含 Cubism Core、Framework 和着色器，仅供本机使用，严禁上传或再分发。请保留模型、贴图和第三方组件各自的许可。',
+  en: 'This extension is an empty runtime and adaptation container and bundles no third-party models; ensure you hold proper authorization from the copyright holder for any imported model and never import unpacked or unauthorized assets. Live2D runtime components are obtained from official sources and stored locally. Generated Live2D figure packs include Cubism Core, Framework and shaders for local use only and must not be uploaded or redistributed. Keep the licenses for models, textures and third-party components.',
 };
 function paintVersionBadge(button, version, acknowledged, t) {
   button.textContent = version ? `v${version}` : '…';
@@ -424,45 +424,8 @@ const configuration = {
   },
 };
 
-const workshop = {
-  mount(ctx) {
-    const doc = ctx.root.ownerDocument;
-    const zh = String(ctx.language || 'zh').toLowerCase().startsWith('zh');
-    const t = (a, b) => zh ? a : b;
-    const page = doc.createElement('section');
-    page.className = 'l2d-config-page l2d-workshop-page';
-    page.setAttribute('aria-label', t('素材工坊', 'Workshop'));
-    holdFigurePanelPaint(page);
-
-    const card = ctx.ui.sheet({
-      title: t('FFA Hub 素材工坊', 'FFA Hub Workshop'),
-      desc: t('浏览、下载或投稿 Live2D 和 BongoCat 原始模型素材。', 'Browse, download or submit source models for Live2D and BongoCat.'),
-    });
-    const actions = doc.createElement('div');
-    actions.className = 'l2d-workshop-actions';
-    const launch = doc.createElement('a');
-    launch.className = 'btn primary l2d-workshop-link';
-    launch.textContent = t('在浏览器打开工坊', 'Open workshop in browser');
-    launch.href = 'https://8.148.13.225:8443/?page=figure';
-    launch.target = '_blank';
-    launch.rel = 'noopener noreferrer';
-    const note = doc.createElement('p');
-    note.className = 'sh-desc';
-    note.textContent = t('使用 FFA Hub 账号登录。下载后可回到工作台导入。', 'Sign in with FFA Hub. Import downloaded models from the Workbench.');
-    actions.append(launch, note);
-    const submissionRule = doc.createElement('p');
-    submissionRule.className = 'sh-desc';
-    submissionRule.textContent = t('投稿包不得包含 Cubism Core、Cubism Framework、着色器及其打包副本。', 'Submissions must exclude Cubism Core, Cubism Framework, shaders, and bundled copies of these components.');
-    card.body.append(actions, submissionRule);
-    page.append(card.el);
-    ctx.root.append(page);
-    return {dispose() { page.remove(); }};
-  },
-};
-
 export default {
   panels: {
-    workshop: withFigureHeader(workshop),
     settings: withFigureHeader(configuration),
     effects: withFigureHeader(effectsGallery),
     voice: withFigureHeader(speechProviders),
