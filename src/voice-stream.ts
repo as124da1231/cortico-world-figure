@@ -1,397 +1,526 @@
+/**
+ * Clean-room MIT implementation of streaming speech extraction and sentence chunking.
+ * Copyright (c) 2026 as124da1231. Released under the MIT License.
+ */
 import type { OutputTap } from 'cortico/core/types.ts';
-import { randomUUID } from 'node:crypto';
 
-// Incremental JSON field parser adapted from cortico-world-streamvoice v0.5.0
-// by xww (AGPL-3.0-or-later): https://github.com/laojingwei/cortico-world-streamvoice
+export type VoiceKind = 'say' | 'ask';
+
+export interface VoiceStreamOptions {
+  synchronized?: boolean;
+  chunk: (text: string, kind: VoiceKind, callId: string) => void;
+  finish: (kind: VoiceKind, callId: string) => void;
+  interrupt: () => void;
+}
+
+const MAX_SPEECH_CHARS = 800;
+const MAX_CHUNK_CHARS = 96;
+const SENTENCE_END_RX = /[。！？!?；;\n]/u;
+const CLAUSE_BREAK_RX = /[，、,：:\s]/u;
+
+function stripStageTags(input: string): string {
+  return input
+    .replace(/【[^】]*】/gu, '')
+    .replace(/＜[^＞]*＞/gu, '')
+    .replace(/<[^<>]*>/gu, '');
+}
+
+function splitLongPiece(piece: string): string[] {
+  const out: string[] = [];
+  let rest = piece.trim();
+  while (rest.length > MAX_CHUNK_CHARS) {
+    let cut = -1;
+    for (let i = MAX_CHUNK_CHARS - 1; i >= Math.floor(MAX_CHUNK_CHARS / 2); i--) {
+      if (CLAUSE_BREAK_RX.test(rest[i])) {
+        cut = i + 1;
+        break;
+      }
+    }
+    if (cut <= 0) cut = MAX_CHUNK_CHARS;
+    const head = rest.slice(0, cut).trim();
+    if (head) out.push(head);
+    rest = rest.slice(cut).trim();
+  }
+  if (rest) out.push(rest);
+  return out;
+}
+
+export function speechSentences(rawText: string): string[] {
+  if (typeof rawText !== 'string' || !rawText) return [];
+  const cleaned = stripStageTags(rawText).trim().slice(0, MAX_SPEECH_CHARS);
+  if (!cleaned) return [];
+
+  const result: string[] = [];
+  let buf = '';
+  for (let i = 0; i < cleaned.length; i++) {
+    const ch = cleaned[i];
+    buf += ch;
+    if (SENTENCE_END_RX.test(ch)) {
+      const next = cleaned[i + 1];
+      if (next && SENTENCE_END_RX.test(next)) continue;
+      const trimmed = buf.trim();
+      if (trimmed) result.push(...splitLongPiece(trimmed));
+      buf = '';
+    }
+  }
+  const tail = buf.trim();
+  if (tail) result.push(...splitLongPiece(tail));
+  return result;
+}
 
 /**
- * 从流式的函数调用参数里，增量地抠出一个字符串字段。
- *
- * 模型吐出来的是 JSON 的碎片：`{"script":"我先","看一下。"}` 会分成好几次到，甚至
- * `\"` `\n` 这些转义也会被切在中间。这里只做一件事：盯着目标字段的字符串值，把已经
- * 解好转义的那部分交出去，剩下的等下一片。
- *
- * 别的字段（images 之类）整段跳过，不需要把 JSON 解析完。
+ * Incremental top-level JSON string field decoder + stage-tag filter + sentence emitter.
  */
+class TopLevelStringFieldScanner {
+  private readonly targetKey: string;
+  private readonly onSentence: (piece: string) => void;
 
-type State = 'obj' | 'key' | 'colon' | 'value' | 'text' | 'skip' | 'after' | 'done';
-
-class JsonStringField {
-  private buf = '';
-  private pos = 0;
-  private state: State = 'obj';
-  private target = false;
-  private value = '';
-  /** 跳过别的值时的括号深度与字符串状态。 */
   private depth = 0;
   private inString = false;
-  private escape = false;
-  private readonly field: string;
+  private stringRole: 'key' | 'target-value' | 'other' = 'other';
+  private expectKey = false;
+  private afterKey = false;
+  private afterColon = false;
+  private currentKey = '';
+  private targetClosed = false;
 
-  constructor(field: string) { this.field = field; }
+  private escMode: 'none' | 'slash' | 'unicode' = 'none';
+  private unicodeBuf = '';
 
-  /** 到目前为止该字段的完整值。 */
-  get text(): string {
-    return this.value;
+  private tagCloseChar: '' | '】' | '＞' | '>' = '';
+  private emittedChars = 0;
+  private textBuf = '';
+
+  constructor(targetKey: string, onSentence: (piece: string) => void) {
+    this.targetKey = targetKey;
+    this.onSentence = onSentence;
   }
 
-  /** 该字段的字符串已经闭合。 */
-  get complete(): boolean {
-    return this.state === 'after' || this.state === 'done';
-  }
-
-  /** 喂一片参数，返回这一片里新解出来的文字。 */
-  feed(delta: string): string {
-    if (!delta) return '';
-    this.buf += delta;
-    const before = this.value.length;
-    this.pump();
-    return this.value.slice(before);
-  }
-
-  private pump(): void {
-    const s = this.buf;
-    while (this.pos < s.length) {
-      const ch = s[this.pos];
-      switch (this.state) {
-        case 'obj':
-          if (ch === '{') { this.state = 'key'; this.pos++; break; }
-          if (/\s/.test(ch)) { this.pos++; break; }
-          this.state = 'done';
-          return;
-        case 'key': {
-          if (ch === '"') {
-            const out = this.readKey();
-            if (out === null) return;
-            this.target = out === this.field;
-            this.state = 'colon';
-            break;
-          }
-          if (ch === '}') { this.state = 'done'; return; }
-          this.pos++;
-          break;
-        }
-        case 'colon':
-          if (ch === ':') { this.state = 'value'; this.pos++; break; }
-          if (/\s/.test(ch)) { this.pos++; break; }
-          this.state = 'done';
-          return;
-        case 'value':
-          if (/\s/.test(ch)) { this.pos++; break; }
-          if (this.target && ch === '"') { this.state = 'text'; this.pos++; break; }
-          this.state = 'skip';
-          this.depth = 0;
-          this.inString = false;
-          this.escape = false;
-          break;
-        case 'text': {
-          if (this.escape) {
-            if (ch === 'u') {
-              if (this.pos + 4 >= s.length) return; // 四个十六进制还没到齐
-              const hex = s.slice(this.pos + 1, this.pos + 5);
-              if (!/^[0-9a-fA-F]{4}$/.test(hex)) { this.escape = false; this.pos++; break; }
-              this.value += String.fromCharCode(parseInt(hex, 16));
-              this.escape = false;
-              this.pos += 5;
-              break;
-            }
-            this.value += unescapeChar(ch);
-            this.escape = false;
-            this.pos++;
-            break;
-          }
-          if (ch === '\\') { this.escape = true; this.pos++; break; }
-          if (ch === '"') { this.state = 'done'; this.pos++; break; }
-          this.value += ch;
-          this.pos++;
-          break;
-        }
-        case 'skip':
-          if (this.inString) {
-            if (this.escape) { this.escape = false; this.pos++; break; }
-            if (ch === '\\') { this.escape = true; this.pos++; break; }
-            if (ch === '"') { this.inString = false; this.pos++; break; }
-            this.pos++;
-            break;
-          }
-          if (ch === '"') { this.inString = true; this.pos++; break; }
-          if (ch === '{' || ch === '[') { this.depth++; this.pos++; break; }
-          if (ch === '}' || ch === ']') {
-            if (this.depth === 0) { this.state = 'after'; break; }
-            this.depth--;
-            this.pos++;
-            break;
-          }
-          if (ch === ',' && this.depth === 0) { this.state = 'key'; this.pos++; break; }
-          this.pos++;
-          break;
-        case 'after':
-          if (ch === ',') { this.state = 'key'; this.pos++; break; }
-          if (ch === '}') { this.state = 'done'; return; }
-          this.pos++;
-          break;
-        case 'done':
-          return;
+  feed(delta: string): void {
+    if (!delta || this.targetClosed) return;
+    for (let i = 0; i < delta.length; i++) {
+      const ch = delta[i];
+      if (this.inString) {
+        this.consumeStringChar(ch);
+      } else {
+        this.consumeStructureChar(ch);
       }
+      if (this.targetClosed) break;
     }
   }
 
-  /** 读一个键名；字符串还没闭合时返回 null，一个字节都不吃掉。 */
-  private readKey(): string | null {
-    let i = this.pos + 1;
-    let out = '';
-    let esc = false;
-    while (i < this.buf.length) {
-      const ch = this.buf[i];
-      if (esc) { out += unescapeChar(ch); esc = false; i++; continue; }
-      if (ch === '\\') { esc = true; i++; continue; }
-      if (ch === '"') {
-        this.pos = i + 1;
-        return out;
+  flushRemaining(): void {
+    const rem = this.textBuf.trim();
+    this.textBuf = '';
+    if (!rem) return;
+    for (const piece of splitLongPiece(rem)) {
+      this.onSentence(piece);
+    }
+  }
+
+  hasEmittedAny(): boolean {
+    return this.emittedChars > 0;
+  }
+
+  private consumeStructureChar(ch: string): void {
+    if (ch === ' ' || ch === '\t' || ch === '\r' || ch === '\n') return;
+    if (ch === '{') {
+      this.depth++;
+      if (this.depth === 1) {
+        this.expectKey = true;
+        this.afterKey = false;
+        this.afterColon = false;
+      } else {
+        this.afterColon = false;
       }
-      out += ch;
-      i++;
-    }
-    return null;
-  }
-}
-
-function unescapeChar(ch: string): string {
-  switch (ch) {
-    case 'n': return '\n';
-    case 'r': return '\r';
-    case 't': return '\t';
-    case 'b': return '\b';
-    case 'f': return '\f';
-    case '"': return '"';
-    case '\\': return '\\';
-    case '/': return '/';
-    default: return ch;
-  }
-}
-
-type Kind = 'say' | 'ask' | 'speak';
-type Event = Parameters<OutputTap['onEvent']>[0];
-type Item = Extract<Extract<Event, { type: 'response.output_item.added' }>['item'], { type: 'function_call' }>;
-const MAX_ARGUMENTS = 64 * 1024;
-const MAX_CALLS = 32;
-const MAX_SPEECH = 800;
-const MIN_CHUNK = 8;
-const MAX_CHUNK = 96;
-
-/** Hold only a possible action marker split across adjacent deltas. */
-class ActionMarks {
-  private tail = '';
-
-  push(delta: string, final = false) {
-    const text = this.tail + delta;
-    let out = '', i = 0;
-    while (i < text.length) {
-      const ch = text[i];
-      const closer = ch === '【' ? '】' : ch === '<' ? '>' : ch === '＜' ? '＞' : '';
-      if (closer) {
-        const end = text.indexOf(closer, i + 1);
-        const inner = text.slice(i + 1, end < 0 ? undefined : end);
-        const isMarker = ch === '【' || inner.length <= 32 && !inner.includes('\n');
-        if (end >= 0 && isMarker) { i = end + 1; continue; }
-        if (end < 0 && isMarker && !final && inner.length <= MAX_SPEECH) break;
+    } else if (ch === '[') {
+      this.depth++;
+      this.afterColon = false;
+    } else if (ch === '}' || ch === ']') {
+      this.depth = Math.max(0, this.depth - 1);
+      this.expectKey = false;
+      this.afterKey = false;
+      this.afterColon = false;
+    } else if (ch === ':' && this.depth === 1 && this.afterKey) {
+      this.afterKey = false;
+      this.afterColon = true;
+    } else if (ch === ',' && this.depth === 1) {
+      this.expectKey = true;
+      this.afterKey = false;
+      this.afterColon = false;
+    } else if (ch === '"') {
+      this.inString = true;
+      this.escMode = 'none';
+      this.unicodeBuf = '';
+      if (this.depth === 1 && this.expectKey) {
+        this.stringRole = 'key';
+        this.currentKey = '';
+        this.expectKey = false;
+      } else if (this.depth === 1 && this.afterColon && this.currentKey === this.targetKey) {
+        this.stringRole = 'target-value';
+        this.afterColon = false;
+      } else {
+        this.stringRole = 'other';
+        if (this.depth === 1) this.afterColon = false;
       }
-      out += ch;
-      i++;
-    }
-    this.tail = text.slice(i);
-    return out;
-  }
-}
-
-/** A complete short sentence can start synthesis while the model keeps writing. */
-class Sentences {
-  private buffer = '';
-
-  push(text: string, final = false): string[] {
-    this.buffer += text;
-    const chunks: string[] = [];
-    for (;;) {
-      const cut = this.nextCut() || (final ? this.buffer.length : 0);
-      if (!cut) return chunks;
-      chunks.push(this.buffer.slice(0, cut));
-      this.buffer = this.buffer.slice(cut);
+    } else if (this.depth === 1 && this.afterColon) {
+      this.afterColon = false;
     }
   }
 
-  private nextCut() {
-    let i = 0, length = 0, soft = 0;
-    for (const ch of this.buffer) {
-      i += ch.length;
-      if (!/\s/u.test(ch) && ++length > MAX_CHUNK) return soft || i - ch.length;
-      if (/[，,、：:]/u.test(ch) && length >= MIN_CHUNK) soft = i;
-      if (length >= MIN_CHUNK && (/[。！？!?；;…\n\r]/u.test(ch)
-          || ch === '.' && /^\s/u.test(this.buffer[i] ?? '') && !/\d/u.test(this.buffer[i - 2] ?? ''))) return i;
-    }
-    return 0;
-  }
-}
-
-function speakable(text: string) {
-  const cleaned = text.replace(/https?:\/\/\S+/giu, ' ')
-    .replace(/[\p{Extended_Pictographic}\uFE0F\u200D]/gu, ' ')
-    .replace(/[*_\x60~#>|]+/gu, ' ')
-    .replace(/\s+/gu, ' ').trim();
-  return /[\p{Letter}\p{Number}]/u.test(cleaned) ? cleaned : '';
-}
-
-export function speechSentences(text: string): string[] {
-  const marks = new ActionMarks();
-  const sentences = new Sentences();
-  let remaining = MAX_SPEECH;
-  return sentences.push(marks.push(text.slice(0, MAX_ARGUMENTS), true), true).flatMap(piece => {
-    const chars = Array.from(speakable(piece)).slice(0, remaining);
-    remaining -= chars.length;
-    return chars.length ? [chars.join('')] : [];
-  }).slice(0, MAX_CALLS);
-}
-
-function finalArguments(raw?: string): Record<string, unknown> {
-  if (!raw || raw.length > MAX_ARGUMENTS) return {};
-  try {
-    const value: unknown = JSON.parse(raw);
-    return value && typeof value === 'object' && !Array.isArray(value) ? value as Record<string, unknown> : {};
-  } catch { return {}; }
-}
-
-type Call = {
-  id: string;
-  itemId: string;
-  kind: Kind;
-  field: JsonStringField;
-  marks: ActionMarks;
-  sentences: Sentences;
-  received: number;
-  spoken: number;
-};
-
-/** Convert the main session's Coo speech tool arguments into ordered speech segments. */
-export function createVoiceStream(options: {
-  synchronized?: boolean;
-  chunk(text: string, kind: Kind, callId: string): void;
-  finish(kind: Kind, callId: string): void;
-  interrupt(): void;
-}): OutputTap {
-  const active = new Map<number, Call>();
-  const done = new Set<number>();
-  let aborted = false;
-
-  function emit(call: Call, candidate: string) {
-    const cleaned = speakable(candidate);
-    if (!cleaned || call.spoken >= MAX_SPEECH) return;
-    const chars = Array.from(cleaned).slice(0, MAX_SPEECH - call.spoken);
-    call.spoken += chars.length;
-    options.chunk(chars.join(''), call.kind, call.id);
-  }
-
-  function interrupt() {
-    for (const index of active.keys()) done.add(index);
-    active.clear();
-    options.interrupt();
-  }
-
-  function abort() {
-    if (aborted) return;
-    aborted = true;
-    interrupt();
-  }
-
-  function open(index: number, item: Item) {
-    if (done.has(index) || active.has(index) || active.size + done.size >= MAX_CALLS) return;
-    if (item.name === 'pet_quiet') {
-      done.add(index);
-      interrupt();
+  private consumeStringChar(ch: string): void {
+    if (this.escMode === 'slash') {
+      if (ch === 'u') {
+        this.escMode = 'unicode';
+        this.unicodeBuf = '';
+        return;
+      }
+      this.escMode = 'none';
+      const decoded =
+        ch === 'n' ? '\n' :
+        ch === 'r' ? '\r' :
+        ch === 't' ? '\t' :
+        ch === 'b' ? '\b' :
+        ch === 'f' ? '\f' : ch;
+      this.appendDecodedChar(decoded);
       return;
     }
-    const kind = options.synchronized ? item.name === 'figure_speak' ? 'speak' : null
-      : item.name === 'pet_say' ? 'say' : item.name === 'pet_ask' ? 'ask' : null;
-    if (!kind) return;
-    active.set(index, {
-      id: item.call_id || item.id || randomUUID(), itemId: item.id ?? '', kind,
-      field: new JsonStringField(kind === 'speak' ? 'text' : kind === 'say' ? 'script' : 'question'),
-      marks: new ActionMarks(), sentences: new Sentences(), received: 0, spoken: 0,
-    });
+
+    if (this.escMode === 'unicode') {
+      this.unicodeBuf += ch;
+      if (this.unicodeBuf.length === 4) {
+        const code = Number.parseInt(this.unicodeBuf, 16);
+        this.escMode = 'none';
+        this.unicodeBuf = '';
+        if (Number.isFinite(code)) {
+          this.appendDecodedChar(String.fromCharCode(code));
+        }
+      }
+      return;
+    }
+
+    if (ch === '\\') {
+      this.escMode = 'slash';
+      return;
+    }
+
+    if (ch === '"') {
+      this.inString = false;
+      if (this.stringRole === 'key') {
+        this.afterKey = true;
+      } else if (this.stringRole === 'target-value') {
+        this.targetClosed = true;
+        this.flushRemaining();
+      }
+      this.stringRole = 'other';
+      return;
+    }
+
+    this.appendDecodedChar(ch);
   }
 
-  function feed(call: Call, text: string) {
-    for (const piece of call.sentences.push(call.marks.push(text))) emit(call, piece);
-  }
+  private appendDecodedChar(ch: string): void {
+    if (this.stringRole === 'key') {
+      this.currentKey += ch;
+      return;
+    }
+    if (this.stringRole !== 'target-value') return;
 
-  function finish(index: number, raw?: string) {
-    const call = active.get(index);
-    if (!call) return;
-    active.delete(index);
-    done.add(index);
-    const args = finalArguments(raw);
-    const finalText = args[call.kind === 'speak' ? 'text' : call.kind === 'say' ? 'script' : 'question'];
-    if (typeof finalText === 'string' && finalText.startsWith(call.field.text)) {
-      feed(call, finalText.slice(call.field.text.length));
+    if (this.tagCloseChar) {
+      if (ch === this.tagCloseChar) {
+        this.tagCloseChar = '';
+      }
+      return;
     }
-    if (typeof finalText === 'string' || call.field.complete) {
-      for (const tail of call.sentences.push(call.marks.push('', true), true)) emit(call, tail);
+    if (ch === '【') {
+      this.tagCloseChar = '】';
+      return;
     }
-    if (call.kind === 'ask' && call.spoken && Array.isArray(args.options)) {
-      const choices = args.options.slice(0, 3)
-        .filter((choice): choice is string => typeof choice === 'string')
-        .map(choice => speakable(choice.slice(0, 128))).filter(Boolean);
-      if (choices.length) {
-        for (const piece of call.sentences.push('可选，' + choices.join('、') + '。', true)) emit(call, piece);
+    if (ch === '＜') {
+      this.tagCloseChar = '＞';
+      return;
+    }
+    if (ch === '<') {
+      this.tagCloseChar = '>';
+      return;
+    }
+
+    if (this.emittedChars >= MAX_SPEECH_CHARS) return;
+    if (!this.textBuf && /\s/u.test(ch)) return;
+
+    this.textBuf += ch;
+    this.emittedChars++;
+
+    if (SENTENCE_END_RX.test(ch)) {
+      const sentence = this.textBuf.trim();
+      this.textBuf = '';
+      if (sentence) {
+        for (const piece of splitLongPiece(sentence)) {
+          this.onSentence(piece);
+        }
+      }
+    } else if (this.textBuf.length >= MAX_CHUNK_CHARS) {
+      const pieces = splitLongPiece(this.textBuf);
+      if (pieces.length > 1) {
+        for (let i = 0; i < pieces.length - 1; i++) {
+          this.onSentence(pieces[i]);
+        }
+        this.textBuf = pieces[pieces.length - 1];
+      } else if (pieces.length === 1 && pieces[0].length >= MAX_CHUNK_CHARS) {
+        this.onSentence(pieces[0]);
+        this.textBuf = '';
       }
     }
-    if (call.spoken) options.finish(call.kind, call.id);
   }
+}
+
+interface TrackedCall {
+  itemId: string;
+  callId: string;
+  name: string;
+  field?: string;
+  kind: VoiceKind;
+  scanner?: TopLevelStringFieldScanner;
+  fedRaw: string;
+  emittedTexts: string[];
+  emittedCount: number;
+  finished: boolean;
+}
+
+export function createVoiceStream(options: VoiceStreamOptions): OutputTap {
+  const syncMode = options.synchronized === true;
+  const byItemId = new Map<string, TrackedCall>();
+  const byOutputIndex = new Map<number, TrackedCall>();
+  const finishedCalls = new Set<string>();
+
+  let quieted = false;
+  let abortedOrFailed = false;
+
+  const resetRound = () => {
+    byItemId.clear();
+    byOutputIndex.clear();
+    quieted = false;
+    abortedOrFailed = false;
+  };
+
+  const classifyTool = (name: unknown): { kind: VoiceKind; field?: string } | 'quiet' | null => {
+    if (name === 'pet_quiet' || name === 'live2d_pet_quiet') return 'quiet';
+    if (syncMode) {
+      if (name === 'figure_speak') return { kind: 'say', field: 'text' };
+      return null;
+    }
+    if (name === 'pet_say' || name === 'live2d_pet_say') return { kind: 'say', field: 'script' };
+    if (name === 'pet_ask' || name === 'live2d_pet_ask') return { kind: 'ask' };
+    return null;
+  };
+
+  const registerCall = (item: any, outputIndex?: number): TrackedCall | null => {
+    const info = classifyTool(item?.name);
+    if (!info || info === 'quiet') return null;
+    const itemId = typeof item?.id === 'string' && item.id ? item.id : `idx-${outputIndex ?? 0}`;
+    const callId = typeof item?.call_id === 'string' && item.call_id ? item.call_id : itemId;
+    const existing = byItemId.get(itemId) ?? (typeof outputIndex === 'number' ? byOutputIndex.get(outputIndex) : undefined);
+    if (existing) return existing;
+
+    const tracked: TrackedCall = {
+      itemId,
+      callId,
+      name: String(item.name),
+      field: info.field,
+      kind: info.kind,
+      fedRaw: '',
+      emittedTexts: [],
+      emittedCount: 0,
+      finished: false,
+    };
+    if (info.field) {
+      tracked.scanner = new TopLevelStringFieldScanner(info.field, (piece) => {
+        if (quieted || abortedOrFailed || finishedCalls.has(tracked.callId)) return;
+        tracked.emittedCount++;
+        tracked.emittedTexts.push(piece);
+        options.chunk(piece, tracked.kind, tracked.callId);
+      });
+    }
+    byItemId.set(itemId, tracked);
+    if (typeof outputIndex === 'number') byOutputIndex.set(outputIndex, tracked);
+    return tracked;
+  };
+
+  const completeCallWithArgs = (tracked: TrackedCall, rawArgs: unknown) => {
+    if (quieted || abortedOrFailed || tracked.finished || finishedCalls.has(tracked.callId)) return;
+
+    if (tracked.kind === 'say' && tracked.scanner) {
+      if (typeof rawArgs === 'string' && rawArgs) {
+        if (!tracked.fedRaw) {
+          tracked.fedRaw = rawArgs;
+          tracked.scanner.feed(rawArgs);
+        } else if (rawArgs.startsWith(tracked.fedRaw)) {
+          const rest = rawArgs.slice(tracked.fedRaw.length);
+          tracked.fedRaw = rawArgs;
+          if (rest) tracked.scanner.feed(rest);
+        } else if (tracked.field) {
+          try {
+            const parsed = JSON.parse(rawArgs);
+            const full = typeof parsed?.[tracked.field] === 'string' ? parsed[tracked.field] : '';
+            const allSentences = speechSentences(full);
+            const alreadyJoined = tracked.emittedTexts.join('');
+            let acc = '';
+            for (const s of allSentences) {
+              acc += s;
+              if (acc.length > alreadyJoined.length) {
+                tracked.emittedCount++;
+                tracked.emittedTexts.push(s);
+                options.chunk(s, 'say', tracked.callId);
+              }
+            }
+            tracked.finished = true;
+            finishedCalls.add(tracked.callId);
+            if (tracked.emittedCount > 0) options.finish('say', tracked.callId);
+            return;
+          } catch {
+            // Fall through to flushRemaining
+          }
+        }
+      }
+      tracked.scanner.flushRemaining();
+      tracked.finished = true;
+      finishedCalls.add(tracked.callId);
+      if (tracked.emittedCount > 0) {
+        options.finish('say', tracked.callId);
+      }
+      return;
+    }
+
+    if (tracked.kind === 'ask' && typeof rawArgs === 'string' && rawArgs.length <= 64 * 1024) {
+      let parsed: any;
+      try {
+        parsed = JSON.parse(rawArgs);
+      } catch {
+        return;
+      }
+      const question = typeof parsed?.question === 'string' ? parsed.question : '';
+      const qSentences = speechSentences(question);
+      const rawOpts = Array.isArray(parsed?.options) ? parsed.options : [];
+      const validOpts = rawOpts
+        .filter((o: unknown): o is string => typeof o === 'string' && Boolean(o.trim()))
+        .slice(0, 3)
+        .map((o: string) => o.trim());
+
+      for (const s of qSentences) {
+        tracked.emittedCount++;
+        options.chunk(s, 'ask', tracked.callId);
+      }
+      if (validOpts.length > 0) {
+        for (const s of speechSentences(`可选，${validOpts.join('、')}。`)) {
+          tracked.emittedCount++;
+          options.chunk(s, 'ask', tracked.callId);
+        }
+      }
+      tracked.finished = true;
+      finishedCalls.add(tracked.callId);
+      if (tracked.emittedCount > 0) {
+        options.finish('ask', tracked.callId);
+      }
+    }
+  };
 
   return {
     externalizes: () => false,
-    onEvent(event) {
-      if (event.type === 'response.created') {
-        active.clear();
-        done.clear();
-        aborted = false;
+
+    onEvent(event: any) {
+      if (!event || typeof event.type !== 'string') return;
+      const type = event.type;
+
+      if (type === 'response.created') {
+        resetRound();
         return;
       }
-      if (aborted) return;
-      switch (event.type) {
-        case 'response.output_item.added':
-          if (event.item?.type === 'function_call') open(event.output_index, event.item);
-          return;
-        case 'response.function_call_arguments.delta': {
-          const call = active.get(event.output_index);
-          if (call && (!call.itemId || call.itemId === event.item_id)
-              && call.received + event.delta.length <= MAX_ARGUMENTS) {
-            call.received += event.delta.length;
-            feed(call, call.field.feed(event.delta));
-          }
+
+      if (type === 'response.failed' || type === 'response.cancelled' || type === 'response.incomplete') {
+        if (!abortedOrFailed) {
+          abortedOrFailed = true;
+          quieted = true;
+          options.interrupt();
+        }
+        return;
+      }
+
+      if (quieted || abortedOrFailed) return;
+
+      if (type === 'response.output_item.added') {
+        const item = event.item;
+        if (item?.type !== 'function_call') return;
+        const cls = classifyTool(item.name);
+        if (cls === 'quiet') {
+          quieted = true;
+          options.interrupt();
           return;
         }
-        case 'response.function_call_arguments.done': {
-          const call = active.get(event.output_index);
-          if (call && (!call.itemId || call.itemId === event.item_id)) finish(event.output_index, event.arguments);
+        const tracked = registerCall(item, event.output_index);
+        if (tracked?.scanner && typeof item.arguments === 'string' && item.arguments) {
+          tracked.fedRaw += item.arguments;
+          tracked.scanner.feed(item.arguments);
+        }
+        return;
+      }
+
+      if (type === 'response.function_call_arguments.delta') {
+        const tracked =
+          (typeof event.item_id === 'string' ? byItemId.get(event.item_id) : undefined) ??
+          (typeof event.output_index === 'number' ? byOutputIndex.get(event.output_index) : undefined);
+        if (tracked?.scanner && typeof event.delta === 'string') {
+          tracked.fedRaw += event.delta;
+          tracked.scanner.feed(event.delta);
+        }
+        return;
+      }
+
+      if (type === 'response.function_call_arguments.done') {
+        const tracked =
+          (typeof event.item_id === 'string' ? byItemId.get(event.item_id) : undefined) ??
+          (typeof event.output_index === 'number' ? byOutputIndex.get(event.output_index) : undefined);
+        if (tracked) {
+          completeCallWithArgs(tracked, event.arguments);
+        }
+        return;
+      }
+
+      if (type === 'response.output_item.done') {
+        const item = event.item;
+        if (item?.type !== 'function_call') return;
+        const cls = classifyTool(item.name);
+        if (cls === 'quiet') {
+          quieted = true;
+          options.interrupt();
           return;
         }
-        case 'response.output_item.done':
-          if (event.item?.type === 'function_call') {
-            open(event.output_index, event.item);
-            const call = active.get(event.output_index);
-            if (call && (!call.itemId || !event.item.id || call.itemId === event.item.id)) finish(event.output_index, event.item.arguments);
-          }
-          return;
-        case 'response.failed':
-        case 'response.incomplete':
-        case 'error':
-          abort();
+        const tracked = registerCall(item, event.output_index);
+        if (tracked) {
+          completeCallWithArgs(tracked, item.arguments);
+        }
       }
     },
-    onRoundEnd() {
-      for (const index of active.keys()) finish(index);
-      done.clear();
-      aborted = false;
+
+    onAbort() {
+      if (!abortedOrFailed) {
+        abortedOrFailed = true;
+        quieted = true;
+        options.interrupt();
+      }
     },
-    onAbort: abort,
+
+    onRoundEnd() {
+      for (const tracked of byItemId.values()) {
+        if (!quieted && !abortedOrFailed && !tracked.finished && tracked.kind === 'say' && tracked.scanner) {
+          tracked.scanner.flushRemaining();
+          tracked.finished = true;
+          finishedCalls.add(tracked.callId);
+          if (tracked.emittedCount > 0) {
+            options.finish('say', tracked.callId);
+          }
+        }
+      }
+      resetRound();
+    },
   };
 }

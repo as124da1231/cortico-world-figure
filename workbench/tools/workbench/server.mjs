@@ -60,7 +60,7 @@ const PORT = Number(arg('port', '4700')) || 4700;
 let actualPort = PORT;
 const OPEN = argv.includes('--open');
 const NO_COO = argv.includes('--no-coo');
-const KIT = resolve(arg('kit', join(ROOT, 'vendor', 'coo-kit')));
+const KIT = resolve(arg('kit', join(ROOT, 'pack', 'backends')));
 
 /* ---------------- Coo 目录：检测 / 记住 ---------------- */
 
@@ -177,9 +177,9 @@ function cooView() {
   };
 }
 
-if (!existsSync(join(KIT, 'kit', 'body.js'))) {
-  console.error('找不到 Coopanion 的 kit：', join(KIT, 'kit', 'body.js'));
-  console.error('用 --kit 指定 cortico-world-desktop-pet/web 目录。');
+if (!existsSync(join(KIT, 'pet-body.js')) && !existsSync(join(KIT, 'kit', 'body.js'))) {
+  console.error('找不到身体运行组件：', join(KIT, 'pet-body.js'));
+  console.error('用 --kit 指定包含 pet-body.js 或 kit/body.js 的目录。');
   process.exit(1);
 }
 
@@ -962,7 +962,10 @@ const server = http.createServer(async (req, res) => {
     }
     if (req.method === 'GET' && path === '/preview.js') return serveFile(res, HERE, 'preview.js');
     if (req.method === 'GET' && path === '/preview.css') return serveFile(res, HERE, 'preview.css');
-    if (req.method === 'GET' && path.startsWith('/kit/')) return serveFile(res, KIT, path.slice(1));
+    if (req.method === 'GET' && path.startsWith('/kit/')) {
+      const target = path === '/kit/body.js' && existsSync(join(KIT, 'pet-body.js')) ? 'pet-body.js' : path.slice(1);
+      return serveFile(res, KIT, target);
+    }
     if (req.method === 'GET' && path === '/license/core.txt') {
       return serveFile(res, resolve(ROOT, 'pack', 'sdk'), 'LICENSE-live2d-core.txt', { 'content-type': 'text/plain; charset=utf-8' });
     }

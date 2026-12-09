@@ -1,7 +1,6 @@
 import {createEmotionEffects} from './emotion-effects.js';
 
-// The adjacent emotion-* modules are from cortico-world-image-figure 3.10.0,
-// by as124da1231 (AGPL-3.0-or-later), revision e637c53.
+// The adjacent emotion-* modules are authored by as124da1231 (MIT License).
 const SVG_NS = 'http://www.w3.org/2000/svg';
 const SIZE_SCALES = {small: .6, medium: .8, large: 1};
 

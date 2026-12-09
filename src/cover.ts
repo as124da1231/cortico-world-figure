@@ -40,7 +40,7 @@ const checkRender = () => {
 };
 let body;
 try {
-  const kit = await import('/kit/body.js');
+  const kit = undefined;
   const mod = await import('/pack/figure.js');
   const rootEl = document.getElementById('root');
   const bounds = { W: 620, H: 620, floorY: 512, S: 2 };
@@ -290,9 +290,9 @@ export async function captureCover(
       res.writeHead(200, { 'content-type': 'text/html; charset=utf-8', 'cache-control': 'no-store', 'referrer-policy': 'no-referrer' }).end(COVER_PAGE.replace('__CAPTURE_TOKEN__',json(token)).replace('__STATIC_PREVIEW__',()=>json(options.preview||null)).replace('__COVER_IMAGE_ONLY__',String(!!options.imageOnly)).replace('__NATIVE_SAMPLES__',()=>json(samples)).replace('__WARDROBE_ONLY__',String(!!options.wardrobe)).replace('__WARDROBE_SAMPLES__',()=>json(wardrobe)));
       return;
     }
-    const isKit = url.pathname.startsWith('/kit/');
-    const root = isKit ? join(workbenchDir, 'vendor', 'coo-kit') : join(packDir);
-    const rel = isKit ? 'kit/' + url.pathname.slice(5) : url.pathname.replace(/^\/pack\//, '');
+    const isKit = url.pathname === '/kit/body.js';
+    const root = isKit ? join(workbenchDir, 'pack', 'backends') : join(packDir);
+    const rel = isKit ? 'pet-body.js' : url.pathname.replace(/^\/pack\//, '');
     const file = join(root, normalize(decodeURIComponent(rel)).replace(/^([/\\])+/, ''));
     if (!file.startsWith(root + sep)) { res.writeHead(403).end(); return; }
     try {

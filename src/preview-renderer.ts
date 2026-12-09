@@ -21,7 +21,7 @@ const base=new URL('./',location.href),root=document.querySelector('#root'),boun
 const post=(name,value)=>fetch(new URL(name,base),{method:'POST',headers:{'content-type':'application/json'},body:JSON.stringify(value)});
 const delay=ms=>new Promise(r=>setTimeout(r,ms));let body=null,size=0,loads=0;
 try{
- const kit=await import(new URL('kit/body.js',base)),mod=await import(new URL('pack/figure.js',base));
+ const kit=undefined,mod=await import(new URL('pack/figure.js',base));
  const loadImage=u=>new Promise((ok,bad)=>{const image=new Image();image.crossOrigin='anonymous';image.onload=()=>ok(image);image.onerror=()=>bad(Error('贴图加载失败'));image.src=String(u);});
  for(;;){
   const response=await fetch(new URL('job',base));if(!response.ok)break;const job=await response.json();if(!job.id)continue;
@@ -127,8 +127,8 @@ export class StaticPreviewRenderer implements PreviewWorker {
     }
     if(req.method!=='GET'&&req.method!=='HEAD'){res.writeHead(405).end();return;}
     if(!path){res.writeHead(200,{'content-type':'text/html; charset=utf-8','cache-control':'no-store'}).end(req.method==='HEAD'?'':PAGE);return;}
-    const kit=path.startsWith('kit/');if(!kit&&!path.startsWith('pack/')){res.writeHead(404).end();return;}
-    const root=kit?resolve(this.workbench,'vendor/coo-kit'):this.pack,file=resolve(root,decodeURIComponent(kit?path:path.slice(5)));
+    const kit=path==='kit/body.js';if(!kit&&!path.startsWith('pack/')){res.writeHead(404).end();return;}
+    const root=kit?resolve(this.workbench,'pack/backends'):this.pack,file=resolve(root,kit?'pet-body.js':decodeURIComponent(path.slice(5)));
     if(!file.startsWith(root+sep)){res.writeHead(403).end();return;}
     try{const bytes=await readFile(file);res.writeHead(200,{'content-type':MIME[extname(file).toLowerCase()]||'application/octet-stream','cache-control':'no-store'}).end(req.method==='HEAD'?undefined:bytes);}catch{res.writeHead(404).end();}
   }

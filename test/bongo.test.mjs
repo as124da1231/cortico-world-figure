@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import { JSDOM } from 'jsdom';
-import { createBody } from '../workbench/vendor/coo-kit/kit/body.js';
+import { createBody } from '../workbench/pack/backends/pet-body.js';
 import { bongoBreathContribution, connectBongoBody, createBongoInput, keyArtwork } from '../workbench/pack/backends/bongo.js';
 
 test('BongoCat binds the most recent held key to the authored side and restores the previous held key', () => {

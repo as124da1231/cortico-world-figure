@@ -654,8 +654,8 @@ if (bongo) {
     if (!existsSync(source)) throw Error(`缺少 Live2D 运行组件：${file}，请检查本机缓存或重新获取`);
     await copyFile(source, join(sdkTarget, file));
   }
-  const agplPath = resolve(RUNTIME, '..', 'LICENSE');
-  if (existsSync(agplPath)) await copyFile(agplPath, join(OUT, 'LICENSE'));
+  const licensePath = resolve(RUNTIME, '..', 'LICENSE');
+  if (existsSync(licensePath)) await copyFile(licensePath, join(OUT, 'LICENSE'));
   await writeFile(join(OUT, 'LICENSES.txt'), PACK_LICENSES_TEXT, 'utf8');
 
   const initialAxes = [{

@@ -145,7 +145,8 @@ test('the optional local workbench rejects foreign website writes and import-dir
   const root=await mkdtemp(join(tmpdir(),'figure-workbench-'));
   const directory=join(root,'tools','workbench');await mkdir(directory,{recursive:true});
   const serverFile=join(directory,'server.mjs');await cp(new URL('../workbench/tools/workbench/server.mjs',import.meta.url),serverFile);
-  await cp(new URL('../workbench/vendor/coo-kit/',import.meta.url),join(root,'vendor','coo-kit'),{recursive:true});
+  await mkdir(join(root,'pack','backends'),{recursive:true});
+  await cp(new URL('../workbench/pack/backends/pet-body.js',import.meta.url),join(root,'pack','backends','pet-body.js'));
   const reservation=createServer();await new Promise(resolve=>reservation.listen(0,'127.0.0.1',resolve));
   const port=reservation.address().port;await new Promise(resolve=>reservation.close(resolve));
   const child=spawn(process.execPath,[serverFile,'--no-coo','--port',String(port)],{windowsHide:true,stdio:['ignore','pipe','pipe']});

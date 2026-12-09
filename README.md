@@ -95,6 +95,6 @@ npm run check
 npm test
 ```
 
-Figure 自有代码采用 **AGPL-3.0-or-later**（完整许可证原文见 [LICENSE](LICENSE)，AGPL v3 第 7 条附加许可与第三方组件归属见 [NOTICE](NOTICE) 和 [workbench/NOTICE](workbench/NOTICE)）。第三方组件与用户模型各自适用其原许可。扩展发行包只附 Live2D 许可文本，不内置任何第三方模型；Core、Framework 和着色器由用户确认许可后在本机准备。生成的 Live2D 形象包包含专有运行组件，受 Live2D 许可约束，仅供本机使用，严禁上传、分享或再次分发。
+Figure 自有代码采用 **MIT License**（完整许可证原文见 [LICENSE](LICENSE)，第三方开源组件归属见 [NOTICE](NOTICE) 和 [workbench/NOTICE](workbench/NOTICE)）。第三方组件与用户模型各自适用其原许可。扩展发行包只附 Live2D 许可文本，不内置任何第三方模型；Core、Framework 和着色器由用户确认许可后在本机准备。生成的 Live2D 形象包包含专有运行组件，受 Live2D 许可约束，仅供本机使用，严禁上传、分享或再次分发。
 
 由 [as124da1231](https://github.com/as124da1231) 维护。

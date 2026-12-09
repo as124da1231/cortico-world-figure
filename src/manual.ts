@@ -11,7 +11,7 @@ import {wardrobeConfig,wardrobeTracks,wardrobeChannels} from '../workbench/pack/
 import {fixedWardrobeGroups} from '../workbench/pack/backends/wardrobe-slots.js';
 import {BODY_CROP_AXIS} from '../workbench/pack/backends/crop-config.js';
 import {EMOTION_EFFECT_AXIS} from '../workbench/tools/emotion-effect.mjs';
-import {KIT_EXPRESSIONS,KIT_MOTIONS} from '../workbench/vendor/coo-kit/kit/body.js';
+import {KIT_EXPRESSIONS,KIT_MOTIONS} from '../workbench/pack/backends/pet-body.js';
 import {FIGURE_THEME_AXIS} from '../workbench/tools/theme-palette.mjs';
 import {normalizeTouchParts} from '../workbench/pack/backends/click-reaction.js';
 

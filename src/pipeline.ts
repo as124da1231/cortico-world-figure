@@ -74,8 +74,8 @@ export async function refreshPackRuntime(runtime: string, pack: string): Promise
     const curVoice = await readFile(join(pack, 'figure-voice.json'), 'utf8').then(parseFigureJson).catch(() => null);
     if (!curVoice || curVoice.version !== 3) await cp(join(runtime, 'figure-voice.json'), join(pack, 'figure-voice.json'));
   }
-  const agplFile = join(runtime, '..', 'LICENSE');
-  if (existsSync(agplFile)) await cp(agplFile, join(pack, 'LICENSE'));
+  const licenseFile = join(runtime, '..', 'LICENSE');
+  if (existsSync(licenseFile)) await cp(licenseFile, join(pack, 'LICENSE'));
   await writeFile(join(pack, 'LICENSES.txt'), PACK_LICENSES_TEXT, 'utf8');
   if (build && typeof build === 'object') {
     await writeFile(buildFile, JSON.stringify({ ...build, runtimeVersion: PACK_RUNTIME_VERSION }, null, 2) + '\n', 'utf8');

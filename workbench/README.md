@@ -11,7 +11,7 @@
 | `tools/shrink-textures.mjs` | 打包时按画质缩放超限 PNG |
 | `tools/workbench/` | 独立开发预览资源 |
 | `pack/` | 复制进形象包的入口、Live2D 后端及第三方运行组件 |
-| `vendor/coo-kit/` | 独立预览使用的宿主组件副本，不复制进形象包 |
+| `preview/` | 浏览器编辑器独立预览沙箱入口 |
 
 ## 开发调用
 

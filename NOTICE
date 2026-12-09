@@ -1,48 +1,23 @@
 Coo 魔术人偶工坊 / Coo Marionette Atelier (cortico-world-figure)
-Copyright (C) 2026 lian0721 (as124da1231)
+Copyright (c) 2026 as124da1231
 
-本包自有原创代码以 GNU Affero General Public License v3.0 or later 发布，完整文本见 LICENSE，并附带下方 GNU AGPL v3 第 7 条附加许可。
+本包全部自有原创代码（含人形桌宠身体容器 `workbench/pack/backends/pet-body.js`、独立预览沙箱 `workbench/preview/figure-frame.js`、流式语音提取器 `src/voice-stream.ts`、系统音频播放器 `src/voice-system-player.ts`、TTS 提供商适配与情绪特效 `workbench/pack/backends/emotion-effects/`）以 MIT License 发布，完整许可证原文见 LICENSE。
 
-Additional permission under GNU AGPL version 3 section 7:
-1. Steamworks SDK (inherited where applicable): If you modify this Program, or any covered work, by linking or combining it with the Steamworks API redistributable libraries of Valve Corporation's Steamworks SDK (steam_api, steam_api64, libsteam_api), or a modified version of those libraries, containing parts covered by the terms of the Steamworks SDK Access Agreement, the licensors of this Program grant you additional permission to convey the resulting work.
-2. Live2D Runtime Components (local user runtime only, granted solely for original code authored for this project and code whose copyright holders have authorized this project to grant it): You have additional permission to combine or run this Program locally on your own machine with official Live2D Cubism Core and Cubism Web Framework runtime components obtained under Live2D Inc.'s applicable license agreements. This permission does NOT authorize redistributing Live2D Cubism Core or redistributing generated figure packs that bundle Live2D proprietary components.
-人形 Live2D 打包产物（figure pack）在 backends/pet-body.js 中内置了派生自 Coopanion
-desktop-pet web/kit/body.js（Copyright Pal AI Lab，AGPL-3.0-or-later 及上游
-Steamworks 附加许可）的可控身体层，使翻转、呼吸缩放、拖拽形变、脚底阴影、自由落点
-与可选边缘停靠在不同版本 Coo 上表现一致。本仓库 workbench/vendor/coo-kit/ 保留供
-工作台浏览器预览与对照测试使用。
+第三方开源组件归属与许可证：
+1. SoulLink Emotion Engine (`workbench/pack/vendor/soullink/`, `src/vendor/soullink-*.js`)
+   - Copyright 2026 Soullink Emotion contributors，采用 Apache-2.0 License（原文见 `workbench/pack/vendor/soullink/LICENSE`）。
+2. easy-live2d 无 Pixi 轻量模块化核心 (`workbench/pack/vendor/easy-live2d/`) 与 BongoCat 参数映射约定
+   - 派生自 `Panzer-Jack/easy-live2d` v1.2.0（MIT License，Copyright Panzer_Jack，原文见 `workbench/pack/vendor/easy-live2d/LICENSE`）。
+   - BongoCat 参数映射约定参考 `ayangweb/BongoCat`（Apache-2.0），旧版 `Bongo-Cat-Mver` 键位映射参考 `ayangweb/BongoCat-Converter`（MIT）。
+3. 运行与构建依赖 (`fflate`, `pngjs`, `esbuild`, `cortico`)
+   - 均为 MIT License，原文见 `licenses/` 目录。
 
-BongoCat 挂件包使用 workbench/pack/vendor/easy-live2d/ 中派生自 Panzer-Jack/easy-live2d
-v1.2.0（MIT License，Copyright Panzer_Jack）的无 Pixi 轻量模块化核心运行时，许可证原文见
-workbench/pack/vendor/easy-live2d/LICENSE。BongoCat 参数映射参考 ayangweb/BongoCat
-（Apache-2.0），旧版 Bongo-Cat-Mver 按键映射参考 ayangweb/BongoCat-Converter（MIT）。
+Live2D 官方运行组件说明：
+- `Cubism Core`、`Cubism Web Framework` 和着色器均**不随本扩展安装包分发**。
+- 用户阅读并确认 Live2D 官方许可后，扩展在本机校验官方下载并准备本地缓存组件。Live2D 组件各自受 Live2D Inc. 许可协议约束（原文保留于 `workbench/pack/sdk/`）。
+- 使用本功能在本机生成的 Live2D 形象包包含 `Live2D Cubism Core`，请仅在本机使用，请勿上传、分享或再次分发。
+- Generated figure packs contain Live2D Cubism Core. Use locally; do not upload, share or redistribute them.
 
-第三方组件（Live2D Cubism SDK for Web、SoulLink Emotion Engine、easy-live2d、Coopanion
-desktop-pet kit 与预览 frame）的来源、分发范围与许可文本见 workbench/NOTICE、
-workbench/vendor/coo-preview/ 与 workbench/pack/sdk/。
-
-`src/vendor/soullink-speaking-planner.js` bundles the speaking-motion planner and its client
-from SoulLink Emotion SDK commit 02cd75ac0a085a87d84d1a885f1b33eca8742d53 under Apache-2.0.
-`src/vendor/soullink-speech-session.js` bundles the original runtime-core session and
-clock module from the same commit. Both import Figure's vendored SoulLink engine. The license is in workbench/pack/vendor/soullink/LICENSE.
-
-Cubism Core、Framework 和着色器均不随扩展安装包分发。用户确认 Live2D 许可后，扩展校验官方下载并在本机准备运行组件。已确认许可的用户可自动恢复已校验的旧副本。
-
-The optional TTS provider adapters and playback sampling are adapted from
-DSH Live2D Body (2026, AGPL-3.0-or-later). TTS catalog reference: AstrBot
-(AGPL-3.0-or-later).
-The incremental tool-argument reader and Windows system playback approach
-are adapted from cortico-world-streamvoice 0.5.0 by xww (AGPL-3.0-or-later).
-Source: https://github.com/laojingwei/cortico-world-streamvoice
-
-The emotion painters in workbench/pack/backends/emotion-effects/emotion-*.js
-are from cortico-world-image-figure 3.10.0 by as124da1231 (AGPL-3.0-or-later).
-Source revision: e637c53, engine/runtime/emotion-*.js.
-
-Live2D 运行组件分别适用 Live2D 的许可，许可文本随扩展保留。
-
-使用本功能生成的形象包包含 Live2D Cubism Core；请仅在本机使用，不要上传、分享或再次分发。
-Generated figure packs contain Live2D Cubism Core. Use locally; do not upload, share or redistribute them.
-
-通用容器与用户资产免责声明：本扩展仅为空壳运行与适配容器，不内置任何第三方模型资产。用户导入的 Live2D 或 BongoCat 模型须自行确保已获原著作权人合法授权，严禁导入解包、逆向或违约提取资产。
-Empty Container & User Asset Disclaimer: This extension is an empty runtime and adaptation container and bundles no third-party model assets. Users are solely responsible for ensuring proper authorization from the original copyright holders for any imported models and must not import unpacked or unauthorized assets.
+通用容器与用户资产免责声明：
+- 本扩展仅为空壳运行与适配容器，不内置任何第三方模型资产。用户导入的 Live2D 或 BongoCat 模型须自行确保已获原著作权人合法授权，严禁导入解包、逆向或违约提取资产。
+- Empty Container & User Asset Disclaimer: This extension is an empty runtime and adaptation container and bundles no third-party model assets. Users are solely responsible for ensuring proper authorization from the original copyright holders for any imported models and must not import unpacked or unauthorized assets.

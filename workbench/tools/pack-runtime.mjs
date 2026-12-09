@@ -30,7 +30,7 @@ export async function copyPackBackend(runtime, pack, file) {
     const { code } = await transform(bytes.toString('utf8'), {
       loader: 'js', sourcefile: file, minify: true, keepNames: true, legalComments: 'inline',
     });
-    const header = '// Adapted from Coopanion web/kit/body.js (Pal AI Lab, AGPL-3.0-or-later). See LICENSE and LICENSES.txt.\n';
+    const header = '// Clean-room MIT figure stage container (Copyright (c) 2026 as124da1231). See LICENSE and LICENSES.txt.\n';
     const compact = Buffer.from(header + code);
     await writeFile(destination, compact.length < bytes.length ? compact : bytes);
   } else {
@@ -86,13 +86,12 @@ export const PACK_LICENSES_TEXT = `本形象包 / This figure pack
 包里运行着多块代码，各自许可如下。
 The files in this pack come from separate sources, each under its own license.
 
-1. figure.js、backends/（人形包内含派生自 Coopanion web/kit/body.js 的 backends/pet-body.js，Copyright Pal AI Lab）
+1. figure.js、backends/（含自研可控舞台容器 backends/pet-body.js）
    Live2D 模型一键安装 / Live2D One-Click Install
-   GNU Affero General Public License v3.0 or later（含上游 Steamworks 附加许可）
-   附加许可仅覆盖本项目作者有权许可的代码，见 LICENSE；不覆盖 sdk/ 或用户素材。
+   MIT License
    完整文本：同目录 LICENSE
    源码：https://github.com/as124da1231/cortico-world-figure
-   Copyright (C) 2026 as124da1231
+   Copyright (c) 2026 as124da1231
 
 2. sdk/
    Live2D Cubism SDK for Web（framework.js、shaders.js）

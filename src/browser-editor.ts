@@ -218,11 +218,8 @@ export async function serveBrowserEditor(opts: EditorOptions): Promise<BrowserEd
         res.writeHead(404).end();
         return;
       }
-    } else if (path.startsWith('kit/')) {
-      root = join(opts.workbench, 'vendor/coo-kit');
-      name = path;
-    } else if (path === 'figure-frame.js' || path === 'i18n.js') {
-      root = join(opts.workbench, 'vendor/coo-preview');
+    } else if (path === 'figure-frame.js') {
+      root = join(opts.workbench, 'preview');
       name = path;
     } else {
       res.writeHead(404).end();
