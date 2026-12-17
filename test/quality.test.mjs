@@ -38,7 +38,7 @@ test('workbench settings expose only declared editable values and the notice has
   assert.equal(page.panels.find(p => p.id === 'effects').title, '个性化');
   assert.equal(world.webUi('en').panels.find(p => p.id === 'effects').title, 'Personalization');
   assert.equal(page.promptDocs[0].title, '提示词模板');
-  assert.deepEqual(await page.invoke('workbench', 'settings', []), { cover:false,texture:'original',quality:'balanced',previewSize:'1024',emotionEffects:['native'],emotionEffectSize:'medium',themePalettes:[],clean:false,autoDelete:true,figuresDir:'',adaptationMode:'none',assistMotions:false,assistGear:'auto',assistDepth:'standard',assistAuto:true,assistConfirmFallback:false,modelRoots:'',performanceMode:'vocab',desktopFigure:'' });
+  assert.deepEqual(await page.invoke('workbench', 'settings', []), { cover:false,texture:'original',quality:'balanced',previewSize:'1024',emotionEffects:['native'],emotionEffectSize:'medium',themePalettes:[],controlAxes:[],clean:false,autoDelete:true,figuresDir:'',adaptationMode:'none',assistMotions:false,assistGear:'auto',assistDepth:'standard',assistAuto:true,assistConfirmFallback:false,modelRoots:'',performanceMode:'vocab',desktopFigure:'' });
   await assert.rejects(()=>page.invoke('appearance','settings',[]),/未知面板/);
   await assert.rejects(()=>page.invoke('appearance','install',[]),/未知面板/);
   assert.deepEqual(await page.invoke('effects', 'settings', []), await page.invoke('workbench', 'settings', []));
@@ -63,6 +63,7 @@ test('workbench settings expose only declared editable values and the notice has
   assert.equal(cfg.gearTheme,'legacy');
   assert.equal(props['worlds.figure.emotionEffects'].type,'string');
   assert.equal(props['worlds.figure.themePalettes'].type,'string');
+  assert.equal(props['worlds.figure.controlAxes'].type,'string');
   cfg.bubbleTheme='rose';
   cfg.themePalettes='minimax, unknown, gemini, kimi, harness, minimax';
   const themes = await page.invoke('effects', 'settings', []);

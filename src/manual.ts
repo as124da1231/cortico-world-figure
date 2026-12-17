@@ -10,6 +10,7 @@ import {appendNativeVocab,nativeConfig,validateBindings,FACE_WORDS,MOTION_WORDS}
 import {wardrobeConfig,wardrobeTracks,wardrobeChannels} from '../workbench/pack/backends/wardrobe.js';
 import {fixedWardrobeGroups} from '../workbench/pack/backends/wardrobe-slots.js';
 import {BODY_CROP_AXIS} from '../workbench/pack/backends/crop-config.js';
+import {FIGURE_CONTROL_AXIS_IDS} from '../workbench/pack/backends/control-axes.js';
 import {EMOTION_EFFECT_AXIS} from '../workbench/tools/emotion-effect.mjs';
 import {KIT_EXPRESSIONS,KIT_MOTIONS} from '../workbench/pack/backends/pet-body.js';
 import {FIGURE_THEME_AXIS} from '../workbench/tools/theme-palette.mjs';
@@ -155,7 +156,7 @@ export async function writeNativePack(root:string,catalog:any,bindings:any[],pre
   const native = { ...config, ...savedGrab, ...(disabled.size ? { disabledWords: [...disabled] } : {}), ...savedIdle, ...(pool.length ? { clickPool: pool } : {}), ...savedParts };
   const previousGroups:any[]=previousLibrary.wardrobe||[];
   const previousAxes=new Set(previousGroups.map(g=>g.id));
-  const reservedAxes=new Set([BODY_CROP_AXIS,EMOTION_EFFECT_AXIS,FIGURE_THEME_AXIS]);
+  const reservedAxes=new Set([BODY_CROP_AXIS,...FIGURE_CONTROL_AXIS_IDS,EMOTION_EFFECT_AXIS,FIGURE_THEME_AXIS]);
   const baseAxes=(manifest.axes||[]).filter((a:any)=>!previousAxes.has(a.id));
   const trailingAxes=baseAxes.filter((a:any)=>reservedAxes.has(a.id));
   const axes=baseAxes.filter((a:any)=>!reservedAxes.has(a.id));

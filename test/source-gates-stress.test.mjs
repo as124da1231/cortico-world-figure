@@ -863,3 +863,186 @@ test('Stress 6 (v4.4.3): Disabling Coo native effects (emotionEffects="none" & p
   assert.deepEqual(saveCall.args[3], [], 'Batch idle mute must keep Coo permissions enabled');
   assert.deepEqual(saveCall.args[8], ['happy', 'love', 'shiver'], 'Batch idle mute must disable idle for all action targets');
 });
+
+test('Stress 7: All 5 shortcut control axes + figurefxoff build valid host manifests and zero-reload hot-switch at runtime', async (t) => {
+  const { setPackAppearance } = await import('../src/pipeline.ts');
+  const { controlPicksForScheme, FIGURE_CONTROL_AXIS_KEYS } = await import('../workbench/pack/backends/control-axes.js');
+  const { bodyCropForScheme } = await import('../workbench/pack/backends/crop-config.js');
+
+  // A. Verify crop scheme switching works even when profile.crop is undefined
+  assert.equal(bodyCropForScheme(undefined, 'akari-figureupperframe').mode, 'upper');
+  assert.equal(bodyCropForScheme(undefined, 'akari-figurefullframe').mode, 'full');
+
+  // B. Build a Live2D pack with all 5 control axes + ['native', 'off'] effects + theme palettes
+  const scratch = await tempDir(t);
+  const modelDir = join(scratch, 'ModelAxes');
+  const sdkDir = join(scratch, 'sdk');
+  await mkdir(join(modelDir, 'textures'), { recursive: true });
+  await mkdir(sdkDir, { recursive: true });
+  await writeFile(join(sdkDir, 'live2dcubismcore.min.js'), 'globalThis.Live2DCubismCore = {};\n');
+  await writeFile(join(sdkDir, 'framework.js'), 'export const CubismFramework={};\n');
+  await writeFile(join(sdkDir, 'shaders.js'), 'export const SHADERS={};\n');
+  const moc = Buffer.alloc(256); moc.write('MOC3', 0, 'ascii'); moc.writeUInt8(4, 4); moc.writeUInt8(1, 5);
+  await writeFile(join(modelDir, 'a.moc3'), moc);
+  await writeFile(join(modelDir, 'textures', '00.png'), solidPng(16, 16, 255, 255, 255));
+  await writeFile(join(modelDir, 'a.model3.json'), JSON.stringify({ Version: 3, FileReferences: { Moc: 'a.moc3', Textures: ['textures/00.png'] } }));
+
+  const outPack = await buildPack(join(process.cwd(), 'workbench'), modelDir, scratch, {
+    corePath: join(sdkDir, 'live2dcubismcore.min.js'),
+    emotionEffects: ['native', 'off'],
+    themePalettes: ['deepseek', 'minimax'],
+    controlAxes: [...FIGURE_CONTROL_AXIS_KEYS],
+  });
+
+  const manifest = JSON.parse(await readFile(join(outPack, 'figure.json'), 'utf8'));
+  const axisIds = manifest.axes.map((a) => a.id);
+  assert.deepEqual(axisIds, [
+    'model', 'figureframing', 'figureidle', 'figureshell', 'figuregaze', 'figurestance', 'figuretheme', 'figureeffects',
+  ]);
+  // Host packs.ts regex & preset completeness checks
+  const AXIS_ID_RX = /^[a-z0-9][a-z0-9-]{0,31}$/;
+  const OPTION_ID_RX = /^[a-z0-9]{1,24}$/;
+  for (const axis of manifest.axes) {
+    assert.match(axis.id, AXIS_ID_RX);
+    for (const opt of axis.options) assert.match(opt.id, OPTION_ID_RX);
+  }
+  for (const preset of manifest.presets) {
+    for (const axis of manifest.axes) {
+      assert(axis.options.some((o) => o.id === preset.pick[axis.id]), `Preset ${preset.id} missing valid pick for ${axis.id}`);
+    }
+  }
+  const fxAxis = manifest.axes.find((a) => a.id === 'figureeffects');
+  assert.deepEqual(fxAxis.options.map((o) => o.id), ['figurefxnative', 'figurefxoff']);
+  assert.equal((await readFile(join(outPack, 'thumb', 'effects', 'off.png'))).subarray(1, 4).toString(), 'PNG');
+  assert.equal(manifest.can?.walk, true);
+  assert(manifest.needs?.includes('windows'));
+  assert(manifest.moves?.some((m) => m.id === 'window-top'));
+
+  // Scheme decoder check
+  const decoded = controlPicksForScheme('modelaxes-figureupperframe-figureidlequiet-figureshelloff-figuregazefixed-figurestancestand-figurethemedeepseek-figurefxoff');
+  assert.deepEqual(decoded, {
+    framing: 'upper',
+    idle: 'quiet',
+    shell: 'off',
+    gaze: 'fixed',
+    stance: 'stand',
+  });
+
+  // Removing control axes via setPackAppearance cleans up axes & windows needs cleanly
+  await setPackAppearance(outPack, ['native'], 'medium', [], []);
+  const cleaned = JSON.parse(await readFile(join(outPack, 'figure.json'), 'utf8'));
+  assert.deepEqual(cleaned.axes.map((a) => a.id), ['model']);
+  assert.equal(cleaned.needs, undefined);
+
+  // C. Runtime pet-body configure() hot-switches standMode, gazeMode, windowLedges & drops off ledge when switched to floor
+  const doc = new JSDOM('<main></main>').window.document;
+  t.after(() => doc.defaultView.close());
+  const root = doc.querySelector('main');
+  let ledges = [{ x0: 80, x1: 420, y: 200 }];
+  const host = {
+    root,
+    bounds: () => ({ W: 640, H: 480, floorY: 420, S: 0.5, ledges, windows: [] }),
+    start: { x: 240, facing: 1 },
+    emit() {},
+    sound() {},
+  };
+  let lastLook = [0, 0];
+  const body = createManagedFigureBody(host, {
+    figure: { draw(_g, _face, frame) { lastLook = frame.look; } },
+    words: {},
+    roam: 'free',
+  }, {
+    windowSnap: true,
+    gazeMode: 'cursor',
+  });
+
+  // Climb onto window top ledge at y=200
+  assert.equal(body.move({ to: 'window-top', run: true }, 77), true);
+  for (let i = 0; i < 40; i++) body.step(1 / 60, true);
+  assert.equal(body.layout().y, 200);
+
+  // Hot-switch windowLedges -> false via configure(): pet immediately releases ledge and falls back to floorY=420
+  body.configure({ windowLedges: false, standMode: true, lockFrontFacing: true, gazeMode: 'fixed' });
+  for (let i = 0; i < 60; i++) body.step(1 / 60, true);
+  assert.equal(body.layout().y, undefined);
+
+  // With gazeMode='fixed', pointer movement inside stage keeps look at [0, 0]
+  body.pointer('move', { x: 500, y: 120, t: 9000 });
+  for (let i = 0; i < 20; i++) body.step(1 / 60, true);
+  assert(Math.abs(lastLook[0]) < 0.05 && Math.abs(lastLook[1]) < 0.05, `Expected fixed gaze near [0,0], got ${JSON.stringify(lastLook)}`);
+
+  // Hot-switch gazeMode -> 'cursor': look tracks pointer again
+  body.configure({ gazeMode: 'cursor' });
+  for (let i = 0; i < 20; i++) body.step(1 / 60, true);
+  assert(Math.abs(lastLook[0]) > 0.2, `Expected cursor gaze tracking > 0.2, got ${JSON.stringify(lastLook)}`);
+  body.dispose();
+});
+
+test('Stress 8: Pre-release functional bugfixes — gentle drop vs throw, quietIdle & idle-word look mute, stale wardrobe scheme guard', async (t) => {
+  const { createWardrobe } = await import('../workbench/pack/backends/wardrobe.js');
+
+  // 1. Wardrobe stale scheme token must fall back to "default" and resolve by manifest axis id
+  const fakeModel = {
+    getPartOpacityByIndex: () => 1,
+    setPartOpacityByIndex() {},
+    getParameterDefaultValue: () => 0,
+    getParameterMinimumValue: () => -1,
+    getParameterMaximumValue: () => 1,
+    setParameterValueByIndex() {},
+  };
+  const wd = createWardrobe(fakeModel, new Map([['ParamA', 0]]), new Map(), {});
+  wd.configure(
+    {
+      axisOffset: 1,
+      groups: [{ id: 'lookoutfit', name: '服装', options: [{ id: 'coat', name: '外套', resource: 'r1' }] }],
+      resources: [{ id: 'r1', tracks: [{ id: 'ParamA', target: 'Parameter', value: 1, blend: 'Overwrite' }] }],
+    },
+    [{ id: 'model' }, { id: 'figureframing' }, { id: 'lookoutfit' }],
+  );
+  // Stale scheme token 'figureupperframe' at index 1 must NOT be treated as a valid lookoutfit option
+  wd.scheme('m1-figureupperframe');
+  assert.equal(wd.state().lookoutfit, 'default');
+  // Manifest axis-id lookup finds 'coat' at index 2 even though axisOffset was 1
+  wd.scheme('m1-figureupperframe-coat');
+  assert.equal(wd.state().lookoutfit, 'coat');
+
+  // 2. Gentle drag-and-drop with cartoonExtras=false must not flash 'surprised', and quietIdle prevents random 'look' flips
+  const doc = new JSDOM('<main></main>').window.document;
+  t.after(() => doc.defaultView.close());
+  const facesSeen = [];
+  const modesSeen = new Set();
+  const body = createManagedFigureBody({
+    root: doc.querySelector('main'),
+    bounds: () => ({ W: 640, H: 480, floorY: 420, S: 0.6 }),
+    start: { x: 320, facing: 1 },
+    emit() {},
+    sound() {},
+  }, {
+    figure: { extent: [60, 30, 196, 256], hits: [[128, 150, 80]], draw(_g, _fc, frame) { facesSeen.push(frame.face); } },
+    words: {},
+    roam: 'free',
+  }, {
+    cartoonExtras: false,
+    idleDisabledWords: ['idle', 'sit', 'jump', 'happy', 'wink', 'love', 'sleepy', 'surprised', 'shy'],
+  });
+
+  // Step 400 frames with 'idle' in idleDisabledWords: passive 'look' must NEVER fire
+  for (let i = 0; i < 400; i++) {
+    body.step(1 / 60, true);
+    modesSeen.add(body.layout().mode);
+  }
+  assert.equal(modesSeen.has('look'), false, 'Disabling "idle" in idleDisabledWords must also mute passive "look" head-turns');
+
+  // Enable quietIdle and perform gentle drag-and-drop: must not flash surprised or happy
+  body.configure({ quietIdle: true });
+  facesSeen.length = 0;
+  const hit = body.layout().hit[0];
+  body.pointer('down', { x: hit.x, y: hit.y, t: 1000 });
+  body.pointer('move', { x: hit.x + 25, y: hit.y - 18, t: 1040 });
+  body.step(1 / 60, true);
+  body.pointer('up', { x: hit.x + 25, y: hit.y - 18, t: 1220 });
+  for (let i = 0; i < 45; i++) body.step(1 / 60, true);
+  assert.equal(facesSeen.includes('surprised'), false, `Gentle drop in quietIdle must not flash surprised: ${facesSeen.join(',')}`);
+  assert.equal(facesSeen.includes('happy'), false, `Gentle drop in quietIdle must not force happy: ${facesSeen.join(',')}`);
+  body.dispose();
+});

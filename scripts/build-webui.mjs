@@ -22,6 +22,7 @@ for (const [extension, field] of [['js', 'webUiClient'], ['css', 'webUiStyle']])
     join(root, 'workbench', 'pack', 'backends', 'wardrobe-slots.js'),
     join(root, 'workbench', 'pack', 'backends', 'crop-config.js'),
     join(root, 'workbench', 'pack', 'backends', 'gaze-config.js'),
+    join(root, 'workbench', 'pack', 'backends', 'control-axes.js'),
     join(root, 'workbench', 'pack', 'backends', 'native-combination.js'),
     join(root, 'workbench', 'pack', 'backends', 'click-reaction.js'),
     join(source, 'manual.js'),

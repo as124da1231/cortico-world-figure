@@ -17,6 +17,7 @@ import { basename, dirname, extname, join, relative, resolve } from 'node:path';
 import { resolveModelAsset } from './model-assets.mjs';
 import { writePackEffects } from './pack-effects.mjs';
 import { writePackThemes } from './pack-themes.mjs';
+import { writePackControlAxes } from './pack-control-axes.mjs';
 import {
   PACK_LICENSES_TEXT,
   PACK_RUNTIME_VERSION,
@@ -929,6 +930,7 @@ const reportedParts = explicitTouchParts
   .filter((p) => p.reportToCoo && (p.nameZh || p.nameEn))
   .map((p) => ({ id: p.id, name: { zh: p.nameZh || p.nameEn, en: p.nameEn || p.nameZh } }));
 if (reportedParts.length) figureJson.parts = reportedParts;
+await writePackControlAxes(OUT, figureJson, overrides.controlAxes);
 await writePackThemes(OUT, figureJson, overrides.themePalettes);
 await writePackEffects(RUNTIME, OUT, figureJson, overrides.emotionEffects ?? overrides.emotionEffect, overrides.emotionEffectSize);
 appendNativeVocab(figureJson.vocab, overrides.native?.bindings ?? [], overrides.native?.resources ?? []);

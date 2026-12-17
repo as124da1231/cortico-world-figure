@@ -228,11 +228,13 @@ export function createBody(host, opts = {}) {
   let groundShadow = opts.groundShadow !== false;
 
   const pinPlacement = Boolean(opts.pinPlacement);
-  const standMode = Boolean(opts.standMode) || pinPlacement;
-  const lockFrontFacing = Boolean(opts.lockFrontFacing);
-  const windowLedges = Boolean(opts.windowLedges);
-  const screenSides = Boolean(opts.screenSides);
+  let standMode = Boolean(opts.standMode) || pinPlacement;
+  let lockFrontFacing = Boolean(opts.lockFrontFacing);
+  let windowLedges = Boolean(opts.windowLedges);
+  let screenSides = Boolean(opts.screenSides);
   const freeGround = opts.ground === 'free' || pinPlacement;
+  let gazeMode = opts.gazeMode === 'chat' || opts.gazeMode === 'fixed' ? opts.gazeMode : 'cursor';
+  let quietIdle = Boolean(opts.quietIdle);
 
   let snapPose = typeof opts.snapPose === 'string' ? opts.snapPose : '';
   let nativeMotions = new Set(opts.nativeMotions || []);
@@ -247,7 +249,8 @@ export function createBody(host, opts = {}) {
   let randomIdleTimer = randomBehavior.intervalSec * (0.85 + Math.random() * 0.3);
   const onWordTrigger = typeof opts.onWordTrigger === 'function' ? opts.onWordTrigger : null;
 
-  let roamMode = standMode ? 'off' : (opts.roam ?? 'free');
+  let hostRoamMode = opts.roam ?? 'free';
+  let roamMode = standMode ? 'off' : hostRoamMode;
   let dialogOpen = false;
   let heldStill = false;
   let listening = false;
@@ -744,9 +747,15 @@ export function createBody(host, opts = {}) {
   }
 
   function activeFaceName() {
-    if (mode === 'drag') return 'dragged';
-    if (mode === 'air' && airKind === 'throw') return vy < 0 ? 'dragged' : 'surprised';
-    if (mode === 'air' && airKind === 'drop') return 'surprised';
+    if (mode === 'drag') return quietIdle ? 'neutral' : 'dragged';
+    if (mode === 'air' && airKind === 'throw') {
+      return vy < 0
+        ? (quietIdle ? 'neutral' : 'dragged')
+        : (!quietIdle && isIdleAllowed('surprised') ? 'surprised' : 'neutral');
+    }
+    if (mode === 'air' && airKind === 'drop') {
+      return !quietIdle && cartoonExtras && isIdleAllowed('surprised') ? 'surprised' : 'neutral';
+    }
     if (mode === 'dizzy') return modeT < 2.4 ? 'dizzy' : 'squeeze';
     if (mode === 'wake') return startleWake ? 'surprised' : 'waking';
     if (listening && mode !== 'sleep') return 'listening';
@@ -763,15 +772,19 @@ export function createBody(host, opts = {}) {
   }
 
   function pickIdleAction() {
+    if (quietIdle) return;
     const calm = roamMode === 'calm';
-    const allowedFaces = ['happy', 'wink', 'love', 'sleepy', 'surprised', 'shy'].filter(isIdleAllowed);
-    const jumpOk = isIdleAllowed('jump') && (nativeMotions.has('jump') || (shellPhysics && cartoonExtras));
+    const allowPassive = isIdleAllowed('idle');
+    const allowedFaces = allowPassive
+      ? ['happy', 'wink', 'love', 'sleepy', 'surprised', 'shy'].filter(isIdleAllowed)
+      : [];
+    const jumpOk = allowPassive && isIdleAllowed('jump') && (nativeMotions.has('jump') || (shellPhysics && cartoonExtras));
     const table = [
       ['walk', isIdleAllowed('walk') ? (calm ? 10 : 28) : 0],
       ['run', isIdleAllowed('run') ? (calm ? 0 : 12) : 0],
-      ['look', isIdleAllowed('look') ? 14 : 0],
+      ['look', allowPassive && isIdleAllowed('look') ? 14 : 0],
       ['jump', jumpOk ? (calm ? 2 : 8) : 0],
-      ['sit', isIdleAllowed('sit') ? 16 : 0],
+      ['sit', allowPassive && isIdleAllowed('sit') ? 16 : 0],
       ['expr', allowedFaces.length ? 12 : 0],
       ['wait', calm ? 30 : 10],
     ].filter(([id, weight]) => weight > 0 && (id !== lastIdlePick || id === 'wait'));
@@ -870,9 +883,15 @@ export function createBody(host, opts = {}) {
       return;
     }
     switchMode('land');
-    if (kind === 'throw') holdExpression('surprised', 0.9);
-    else if (kind === 'drop') holdExpression('happy', 1.4);
-    else nextIdleAt = simTime + randRange(0.8, 2);
+    if (!quietIdle && kind === 'throw' && isIdleAllowed('surprised')) {
+      holdExpression('surprised', 0.9);
+      onWordTrigger?.('surprised');
+    } else if (!quietIdle && kind === 'drop' && isIdleAllowed('happy')) {
+      holdExpression('happy', 1.4);
+      onWordTrigger?.('happy');
+    } else {
+      nextIdleAt = simTime + randRange(0.8, 2);
+    }
   }
 
   function simulateStep(dt) {
@@ -978,6 +997,7 @@ export function createBody(host, opts = {}) {
     const gdy = ptr.y - gazeOrigin.y;
     const gDist = Math.hypot(gdx, gdy) || 1;
     const computeGazeTarget = () => {
+      if (gazeMode === 'fixed' || gazeMode === 'chat') return [0, 0];
       if (!ptr.inside) {
         if (simTime > nextGlanceAt) {
           idleGlance = Math.random() < 0.45 ? [0, 0] : [randRange(-3, 5), randRange(-3, 3)];
@@ -992,7 +1012,7 @@ export function createBody(host, opts = {}) {
     switch (mode) {
       case 'idle': {
         lookTarget = computeGazeTarget();
-        if (listening) {
+        if (listening && gazeMode !== 'fixed') {
           lookTarget = [3, -4];
           tiltTarget = -7;
           leanTarget = -2;
@@ -1015,7 +1035,7 @@ export function createBody(host, opts = {}) {
             }
           }
         }
-        if (canRoam && !listening && simTime > nextIdleAt && !(exprWord && simTime < exprUntil)) {
+        if (!quietIdle && canRoam && !listening && simTime > nextIdleAt && !(exprWord && simTime < exprUntil)) {
           pickIdleAction();
         }
         break;
@@ -1674,7 +1694,7 @@ export function createBody(host, opts = {}) {
         vx = clamp(vel.x, -1800, 1800);
         vy = clamp(vel.y, -1800, 1400);
       }
-      airKind = 'throw';
+      airKind = speed > 700 ? 'throw' : 'drop';
       if (speed > 700 && cartoonExtras) playSfx('whoosh', 'move');
       switchMode('air');
       tryScreenSideSnap();
@@ -1765,7 +1785,17 @@ export function createBody(host, opts = {}) {
     doManual: (w) => runWord(w, true),
     words: allKnownWords().filter((w) => !disabledWords.has(w)),
     configure(patch = {}) {
-      if (typeof patch.shellPhysics === 'boolean') shellPhysics = patch.shellPhysics;
+      if (typeof patch.shellPhysics === 'boolean') {
+        shellPhysics = patch.shellPhysics;
+        if (!shellPhysics) {
+          sq = 0;
+          sqVel = 0;
+          stretch = 0;
+          tiltDeg = 0;
+          tiltVel = 0;
+          breathEnv = 0;
+        }
+      }
       if (typeof patch.breathingScale === 'boolean') breathingScale = patch.breathingScale;
       if (patch.dragFeedback !== undefined) {
         dragFeedback = typeof patch.dragFeedback === 'number' && Number.isFinite(patch.dragFeedback)
@@ -1777,7 +1807,43 @@ export function createBody(host, opts = {}) {
       if (typeof patch.mouthOscillation === 'boolean') mouthOscillation = patch.mouthOscillation;
       if (typeof patch.groundShadow === 'boolean') groundShadow = patch.groundShadow;
       if (typeof patch.kitParticles === 'boolean') kitParticles = patch.kitParticles;
+      if (typeof patch.quietIdle === 'boolean') {
+        quietIdle = patch.quietIdle;
+        if (quietIdle && (mode === 'look' || ((mode === 'walk' || mode === 'run') && !activeWalkId))) {
+          travelSpeed = 0;
+          switchMode('idle');
+        }
+      }
       if (typeof patch.snapPose === 'string') snapPose = patch.snapPose;
+      if (typeof patch.gazeMode === 'string' && ['cursor', 'chat', 'fixed'].includes(patch.gazeMode)) {
+        gazeMode = patch.gazeMode;
+      }
+      if (typeof patch.lockFrontFacing === 'boolean') lockFrontFacing = patch.lockFrontFacing;
+      if (typeof patch.standMode === 'boolean') {
+        standMode = Boolean(patch.standMode) || pinPlacement;
+        roamMode = standMode ? 'off' : (hostRoamMode === 'off' ? 'calm' : hostRoamMode);
+        if (standMode && (mode === 'walk' || mode === 'run')) {
+          travelSpeed = 0;
+          switchMode('idle');
+        } else if (!standMode) {
+          nextIdleAt = Math.min(nextIdleAt, simTime + 1.5);
+        }
+      }
+      if (typeof patch.windowLedges === 'boolean') {
+        windowLedges = !pinPlacement && patch.windowLedges;
+        if (!windowLedges && supportLedge) {
+          supportLedge = null;
+          if (!freeGround && posY < floorY - 1 && mode !== 'drag' && mode !== 'air') {
+            airKind = 'drop';
+            vy = 0;
+            switchMode('air');
+          }
+        }
+      }
+      if (typeof patch.screenSides === 'boolean') {
+        screenSides = patch.screenSides;
+        if (!screenSides && sideDocked) sideDocked = null;
+      }
       if (patch.nativeMotions) nativeMotions = new Set(patch.nativeMotions);
       if (patch.nativeExpressions) nativeExpressions = new Set(patch.nativeExpressions);
       if (patch.disabledWords) {
@@ -1898,7 +1964,8 @@ export function createBody(host, opts = {}) {
     },
     set(patch = {}) {
       if (patch.roam != null) {
-        roamMode = standMode ? 'off' : patch.roam;
+        hostRoamMode = patch.roam;
+        roamMode = standMode ? 'off' : hostRoamMode;
         if (roamMode !== 'off') nextIdleAt = simTime + 1;
       }
       if (patch.hold != null) holdUntil = Math.max(holdUntil, simTime + Number(patch.hold));

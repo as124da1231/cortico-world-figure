@@ -2,12 +2,12 @@ import { copyFile, mkdir, readFile, readdir, stat, writeFile } from 'node:fs/pro
 import { join } from 'node:path';
 import { transform } from 'esbuild';
 
-export const PACK_RUNTIME_VERSION = '4.4.3';
+export const PACK_RUNTIME_VERSION = '4.4.4';
 
 const humanoidBackends = [
   'pet-body.js', 'live2d.js', 'native-actions.js', 'native-combination.js', 'wardrobe.js', 'wardrobe-slots.js',
   'render-config.js', 'render-quality.js', 'role-values.js', 'soullink.js', 'voice-playback.js',
-  'body-crop.js', 'crop-config.js', 'gaze-config.js', 'click-reaction.js', 'figure-body.js',
+  'body-crop.js', 'crop-config.js', 'gaze-config.js', 'click-reaction.js', 'figure-body.js', 'control-axes.js',
   'performance-plan.js', 'performance-playback.js',
 ];
 

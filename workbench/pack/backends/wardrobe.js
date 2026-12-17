@@ -30,15 +30,23 @@ export function wardrobeConfig(catalog,groups=[],bindings=[],axisOffset=1){
   return {version:1,axisOffset,groups:clean,resources:[...used].map(id=>({id,tracks:wardrobeTracks(resources.get(id))}))};
 }
 export function createWardrobe(model,paramIndex,partIndex,defaults={}){
-  let config={groups:[],resources:[],axisOffset:1},picks={},owned=new Map();
+  let config={groups:[],resources:[],axisOffset:1},picks={},owned=new Map(),axisIndexById=null;
   const partDefaults=new Map([...partIndex].map(([id,i])=>[id,defaults.parts?.[id]??model.getPartOpacityByIndex(i)]));
   const base=t=>t.target==='PartOpacity'?partDefaults.get(t.id):paramIndex.has(t.id)?defaults.params?.[t.id]??model.getParameterDefaultValue(paramIndex.get(t.id)):undefined;
   function write(t,value){if(!Number.isFinite(value))return;const i=(t.target==='PartOpacity'?partIndex:paramIndex).get(t.id);if(i===undefined)return;if(t.target==='PartOpacity')model.setPartOpacityByIndex(i,Math.max(0,Math.min(1,value)));else model.setParameterValueByIndex(i,Math.max(model.getParameterMinimumValue(i),Math.min(model.getParameterMaximumValue(i),value)));}
   function reset(){for(const t of owned.values())write(t,base(t));}
   return {
-    configure(next){reset();config=next||{groups:[],resources:[]};owned=new Map((config.resources||[]).flatMap(r=>r.tracks.map(t=>[channel(t),t])));picks={};},
+    configure(next,manifestAxes){reset();config=next||{groups:[],resources:[]};owned=new Map((config.resources||[]).flatMap(r=>r.tracks.map(t=>[channel(t),t])));axisIndexById=Array.isArray(manifestAxes)?new Map(manifestAxes.map((a,idx)=>[a?.id,idx])):null;picks={};},
     select(next){picks={...next};},
-    scheme(value){const values=String(value||'').split('-').slice(config.axisOffset||0);picks=Object.fromEntries(config.groups.map((g,i)=>[g.id,values[i]||'default']));},
+    scheme(value){
+      const parts=String(value||'').split('-');
+      const offset=config.axisOffset||0;
+      picks=Object.fromEntries(config.groups.map((g,i)=>{
+        const idx=axisIndexById?.has(g.id)?axisIndexById.get(g.id):offset+i;
+        const candidate=parts[idx];
+        return [g.id,g.options.some(o=>o.id===candidate)?candidate:'default'];
+      }));
+    },
     apply(){reset();for(const g of config.groups){const option=g.options.find(o=>o.id===picks[g.id]);const r=option&&config.resources.find(r=>r.id===option.resource);for(const t of r?.tracks||[]){const def=base(t);write(t,t.blend==='Add'?def+t.value:t.blend==='Multiply'?def*t.value:t.value);}}},
     state:()=>({...picks}),
     layoutKey:()=>JSON.stringify(config.groups.map(g=>{const o=g.options.find(o=>o.id===picks[g.id]);return [g.id,o?.id||'default',o?.resource??null];})),

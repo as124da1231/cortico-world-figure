@@ -18,7 +18,7 @@ import type {
   World, WorldHost, WorldWebUiDecl, ToolDef, WorldStreamSocket, RunPhase,
 } from 'cortico/core/types.ts';
 import type { ConfigGroup } from 'cortico/core/config-schema.ts';
-import { adaptationSummary, assertRegularTree, buildPack, dirSize, editPack, installPack, packDetail, refreshInstalledFigurePacks, refreshPackRuntime, scanInstalledFigurePacks, scanModel, setPackAppearance, type ScanSummary } from './pipeline.ts';
+import { adaptationSummary, assertRegularTree, buildPack, dirSize, editPack, installPack, packDetail, refreshInstalledFigurePacks, refreshPackRuntime, scanInstalledFigurePacks, scanModel, setPackAppearance, syncInstalledPackAppearance, type ScanSummary } from './pipeline.ts';
 import { RESERVED_PACK_IDS, canonicalPath, containsPath, isInsideRoot, packId } from './paths.ts';
 import { parseFigureJson, readPackManifest } from './pack-manifest.ts';
 import { PackImporter, filesFromBundle, filesFromZip, thumbOf, type StageResult } from './import.ts';
@@ -36,6 +36,7 @@ import {packFingerprint} from './pack-fingerprint.ts';
 import { qualityPolicy } from '../workbench/pack/backends/render-quality.js';
 import { EMOTION_EFFECT_SIZES, normalizeEmotionEffects, normalizeEmotionEffectSize } from '../workbench/tools/emotion-effect.mjs';
 import { normalizeFigureThemes } from '../workbench/tools/theme-palette.mjs';
+import { normalizeControlAxes } from '../workbench/pack/backends/control-axes.js';
 import {PREVIEW_SIZES,previewSize} from './manual-preview.ts';
 import {wardrobeConfig} from '../workbench/pack/backends/wardrobe.js';
 import { FigureVoice, type VoiceConfig } from './voice.ts';
@@ -70,6 +71,7 @@ export interface Live2dSection extends VoiceConfig, PerformanceConfig {
   emotionEffects?: string;
   emotionEffectSize?: string;
   themePalettes?: string;
+  controlAxes?: string;
   clean?: boolean;
   adaptationMode?: string;
   assistMotions?: boolean;
@@ -263,7 +265,7 @@ export class Live2dWorld implements World {
       const adapter = await buildPack(WORKBENCH_DIR, dirname(modelFile), scratch, {
         desktopSourceId: id, modelFile: basename(modelFile), corePath: core.file, maxTexture: 0,
         render: qualityPolicy(config), native: nativeConfig(catalog, [], { includeAll: true }),
-        emotionEffects: includedEffects(config), emotionEffectSize: config.emotionEffectSize, themePalettes: normalizeFigureThemes(config.themePalettes),
+        emotionEffects: includedEffects(config), emotionEffectSize: config.emotionEffectSize, themePalettes: normalizeFigureThemes(config.themePalettes), controlAxes: normalizeControlAxes(config.controlAxes),
         signal,
       });
       await writeFile(join(adapter, LIBRARY), JSON.stringify({ version: 1, catalog, bindings: [] }));
@@ -372,7 +374,7 @@ export class Live2dWorld implements World {
         description: zh ? '拖入、粘贴或选择文件夹 / ZIP，一键打包' : 'Drop, paste or choose a folder / ZIP, then pack',
       },
        {id:'settings',title:zh?'模型设置':'Model settings',description:zh?'画质、适配与安装':'Quality, adaptation and installation'},
-       {id:'effects',title:zh?'个性化':'Personalization',description:zh?'选择随形象包安装的主题配色与特效':'Choose theme colours and effects to include in figure packs'},
+       {id:'effects',title:zh?'个性化':'Personalization',description:zh?'选择随形象包安装的主题配色、快捷轴与特效':'Choose theme colours, shortcut axes and effects to include in figure packs'},
       {id:'voice',title:zh?'文字转语音':'Text to speech',description:zh?'配置语音提供商、模型和音色':'Configure speech providers, models and voices'}],
       invoke: (panel, method, args) => this.invoke(panel, method, args),
       stream: (panel, socket) => {
@@ -453,7 +455,8 @@ export class Live2dWorld implements World {
   private async dispatch(panel: string, method: string, args: unknown[]): Promise<unknown> {
     const sharedRead = (['settings', 'effects', 'voice'].includes(panel) && ['settings', 'state', 'core'].includes(method));
     const desktopImport = panel === 'settings' && method === 'importDesktopSource';
-    if (panel !== 'workbench' && !sharedRead && !desktopImport) throw new Error(`未知面板：${panel}`);
+    const effectsSync = panel === 'effects' && method === 'syncInstalledAppearance';
+    if (panel !== 'workbench' && !sharedRead && !desktopImport && !effectsSync) throw new Error(`未知面板：${panel}`);
     const dir = String(args[0] ?? this.state.modelDir ?? '').trim();
 
     if (method === 'state') {
@@ -464,6 +467,7 @@ export class Live2dWorld implements World {
       return { cover: cfg.cover !== false, texture: cfg.texture || 'original', quality: qualityPolicy(cfg).mode, previewSize:String(previewSize(cfg.previewSize)),
         emotionEffects: includedEffects(cfg), emotionEffectSize: normalizeEmotionEffectSize(cfg.emotionEffectSize),
         themePalettes: normalizeFigureThemes(cfg.themePalettes),
+        controlAxes: normalizeControlAxes(cfg.controlAxes),
         clean: Boolean(cfg.clean),
         autoDelete: Boolean(cfg.autoDelete), figuresDir: cfg.figuresDir || '',
         adaptationMode: adaptationMode(cfg), assistMotions: aiEnabled(cfg), assistGear: automationMode(cfg).gear, assistDepth: automationMode(cfg).configuredDepth, assistAuto: automationMode(cfg).automatic, assistConfirmFallback: cfg.assistConfirmFallback === true, modelRoots: cfg.modelRoots || '',
@@ -786,6 +790,28 @@ export class Live2dWorld implements World {
       this.opts.persist({ autoDelete: on });
       return { autoDelete: on };
     }
+    if (method === 'syncInstalledAppearance') {
+      const cfg = this.opts.getConfig();
+      const figures = await this.installDirectory();
+      const resumeVoice = await this.voice.suspend();
+      try {
+        const res = await syncInstalledPackAppearance(figures, RUNTIME_DIR, {
+          emotionEffects: includedEffects(cfg),
+          emotionEffectSize: normalizeEmotionEffectSize(cfg.emotionEffectSize),
+          themePalettes: normalizeFigureThemes(cfg.themePalettes),
+          controlAxes: normalizeControlAxes(cfg.controlAxes),
+          prepareExtra: async pending => {
+            if (existsSync(join(pending, LIBRARY))) {
+              await enablePackPerformance(pending, this.performance.mode() === 'direct');
+            }
+          },
+        });
+        if (res.updated.length) this.say(`已同步个性化到已装形象 · ${res.updated.join('、')}`);
+        return res;
+      } finally {
+        resumeVoice();
+      }
+    }
     if (method === 'installedRuntimeStatus') {
       const figures = await resolveFigures(this.opts.getConfig(), this.opts.dataDir);
       return scanInstalledFigurePacks(figures, RUNTIME_DIR);
@@ -916,8 +942,9 @@ export class Live2dWorld implements World {
       const emotionEffects = includedEffects(this.opts.getConfig());
       const emotionEffectSize = normalizeEmotionEffectSize(this.opts.getConfig().emotionEffectSize);
       const themePalettes = normalizeFigureThemes(this.opts.getConfig().themePalettes);
+      const controlAxes = normalizeControlAxes(this.opts.getConfig().controlAxes);
       opts.onSaveStage?.('pack');
-      let packDir = await buildPack(WORKBENCH_DIR, source, this.workRoot(), { render, maxTexture, clean, emotionEffects, emotionEffectSize, themePalettes, corePath: core.file, native: opts.native, touchParts: opts.touchParts as unknown[] | undefined, modelFile: opts.modelFile, signal: opts.signal });
+      let packDir = await buildPack(WORKBENCH_DIR, source, this.workRoot(), { render, maxTexture, clean, emotionEffects, emotionEffectSize, themePalettes, controlAxes, corePath: core.file, native: opts.native, touchParts: opts.touchParts as unknown[] | undefined, modelFile: opts.modelFile, signal: opts.signal });
       temporary.add(packDir);
       push(`初版包就绪 · ${Date.now() - t0} ms`);
 
@@ -948,7 +975,7 @@ export class Live2dWorld implements World {
       let finalDir = packDir;
       if (shot.fit) {
         t0 = Date.now();
-        const rebuilt = await buildPack(WORKBENCH_DIR, source, this.workRoot(), { render, fit: shot.fit, maxTexture, clean, emotionEffects, emotionEffectSize, themePalettes, corePath: core.file, native: opts.native, modelFile: opts.modelFile, signal: opts.signal });
+        const rebuilt = await buildPack(WORKBENCH_DIR, source, this.workRoot(), { render, fit: shot.fit, maxTexture, clean, emotionEffects, emotionEffectSize, themePalettes, controlAxes, corePath: core.file, native: opts.native, modelFile: opts.modelFile, signal: opts.signal });
         temporary.add(rebuilt);
         // 封面跟着走
         const thumb = join(packDir, 'thumb');
@@ -1211,8 +1238,8 @@ export class Live2dWorld implements World {
       pending.stage='pack';
       await mkdir(parent,{recursive:true});await cp(session.pack,target,{recursive:true});
       await refreshPackRuntime(RUNTIME_DIR, target);
-      await setPackAppearance(target);
       await writeNativePack(target,session.catalog,bindings,false,wardrobe,disabled,clickPool,grabReaction,touchParts,presets,idleDisabled);
+      await setPackAppearance(target);
       await enablePackPerformance(target);
       if (!controller.signal.aborted && wardrobe.some(group=>group.options.length)) pending.stage='images';
       const warn = await this.captureWardrobe(target, undefined, controller.signal);
@@ -1707,8 +1734,10 @@ async function prepareFigureRuntime(dir: string, cfg: Live2dSection, immediate: 
       || !existsSync(join(dir, 'backends', 'gaze-config.js'))
       || !existsSync(join(dir, 'backends', 'click-reaction.js'))
       || !existsSync(join(dir, 'backends', 'figure-body.js'))
+      || !existsSync(join(dir, 'backends', 'control-axes.js'))
       || !existsSync(join(dir, 'backends', 'pet-body.js'))
       || !(await readFile(join(dir, 'backends', 'figure-body.js')).catch(() => null))?.equals(await readFile(join(RUNTIME_DIR, 'backends', 'figure-body.js')))
+      || !(await readFile(join(dir, 'backends', 'control-axes.js')).catch(() => null))?.equals(await readFile(join(RUNTIME_DIR, 'backends', 'control-axes.js')))
       || !(await readFile(join(dir, 'backends', 'emotion-effects', 'index.js')).catch(() => null))?.equals(await readFile(join(RUNTIME_DIR, 'backends', 'emotion-effects', 'index.js')))
       || !installedVoice?.equals(await readFile(join(RUNTIME_DIR, voiceBackend)))
       || !installedCrop?.equals(await readFile(join(RUNTIME_DIR, cropConfig)))
@@ -1716,7 +1745,7 @@ async function prepareFigureRuntime(dir: string, cfg: Live2dSection, immediate: 
       || !installedWardrobe?.equals(await readFile(join(RUNTIME_DIR, wardrobeBackend)))) {
     await refreshPackRuntime(RUNTIME_DIR, dir);
   }
-  await setPackAppearance(dir, includedEffects(cfg), cfg.emotionEffectSize, themePalettes);
+  await setPackAppearance(dir, includedEffects(cfg), cfg.emotionEffectSize, themePalettes, normalizeControlAxes(cfg.controlAxes));
   if (existsSync(join(dir, LIBRARY))) {
     await enablePackPerformance(dir, immediate);
     return;
@@ -1757,6 +1786,7 @@ function CONFIG_GROUP(zh: boolean): ConfigGroup {
         'worlds.figure.emotionEffects': {type:'string',title:zh?'随包特效':'Included effects',description:zh?'在个性化页勾选随包包含的 Figure 特效。':'Choose the Figure effects to include on the Personalization page.','x-hot':true},
         'worlds.figure.emotionEffectSize': {type:'string',enum:[...EMOTION_EFFECT_SIZES],title:zh?'特效大小':'Effect size',description:zh?'仅用于 Figure 自带的特效。':'Applies to Figure’s own effects.','x-hot':true},
         'worlds.figure.themePalettes': {type:'string',title:zh?'随包主题配色':'Included themes',description:zh?'在个性化页多选。安装后在 Coo 装扮中切换。':'Select in Personalization. Switch in Coo Dress up after installation.','x-hot':true},
+        'worlds.figure.controlAxes': {type:'string',title:zh?'随包快捷轴':'Included shortcut axes',description:zh?'在个性化页多选。安装后在 Coo 装扮页、收藏造型转盘与对话中实时切换取景、待机、动效、视线和停靠。':'Select in Personalization to switch framing, idle, shell physics, gaze and movement live in Coo Dress up.','x-hot':true},
         'worlds.figure.texture': {
           type: 'string',
           title: zh ? '贴图精度' : 'Texture size',

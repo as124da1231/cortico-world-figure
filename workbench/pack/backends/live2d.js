@@ -38,6 +38,7 @@ import * as emotionConfig from './emotion-style.js';
 import {bodyCropForScheme,normalizeBodyCrop} from './crop-config.js';
 import {createCropMask,cropPose,interpolateCrop} from './body-crop.js';
 import {normalizeGazeConfig} from './gaze-config.js';
+import {controlPicksForScheme} from './control-axes.js';
 import {FACES, KIT_EXPRESSIONS} from './pet-body.js';
 import {KIT_MOTIONS} from './pet-body.js';
 import {createGrabReaction,createPokeHandler,normalizeClickReaction,normalizePartBox,normalizePartId,normalizeTouchParts} from './click-reaction.js';
@@ -156,9 +157,9 @@ export async function createLive2DBody(base, opts, entry) {
       .then(response => response.ok ? response.json() : null).catch(() => null)
     : null;
   const presetSchemes = new Map();
-  if (emotionConfig.hasNamedPresets) {
-    for (const preset of manifest?.presets ?? []) {
-      const scheme = manifest.axes.map(axis => preset.pick[axis.id]).join('-');
+  if (manifest?.presets?.length && Array.isArray(manifest?.axes)) {
+    for (const preset of manifest.presets) {
+      const scheme = manifest.axes.map(axis => preset.pick?.[axis.id]).join('-');
       presetSchemes.set(preset.id, scheme);
     }
   }
@@ -518,13 +519,17 @@ export async function createLive2DBody(base, opts, entry) {
   }
   let native = [1,2].includes(profile.native?.version) ? createNativeActions(profile.native, nativeIdleOptions) : null;
   const wardrobe=createWardrobe(model._model,paramIndex,partIndex,{parts:{...profile.parts?.base,...profile.clean?.parts},params:profile.clean?.params});
-  wardrobe.configure(profile.wardrobe);wardrobe.scheme(initialScheme);
+  wardrobe.configure(profile.wardrobe, manifest?.axes);wardrobe.scheme(initialScheme);
   let previewState = null;
   let clickExpression = false;
-  const shellPhysicsEnabled = normalizeShellPhysics(profile.shellPhysics);
-  const cartoonExtrasEnabled = normalizeCartoonExtras(profile.cartoonExtras, false);
-  const dragFeedback = normalizeDragFeedback(profile.dragFeedback);
-  const handlingStrength = DRAG_FEEDBACK_BASE * dragFeedback;
+  const baseShellPhysics = normalizeShellPhysics(profile.shellPhysics);
+  const baseBreathingScale = profile.breathingScale !== false;
+  const baseCartoonExtras = normalizeCartoonExtras(profile.cartoonExtras, false);
+  const baseDragFeedback = normalizeDragFeedback(profile.dragFeedback);
+  let shellPhysicsEnabled = baseShellPhysics;
+  let cartoonExtrasEnabled = baseCartoonExtras;
+  let dragFeedback = baseDragFeedback;
+  let handlingStrength = DRAG_FEEDBACK_BASE * dragFeedback;
   const nativeParams = new Set(), nativeParts = new Map();
   for (const resource of profile.native?.resources ?? []) {
     for (const p of resource.kind === 'expression' ? (resource.data.Parameters ?? []).map(p => ({Id:p.Id,Target:'Parameter'})) : resource.data.Curves ?? []) {
@@ -611,12 +616,15 @@ export async function createLive2DBody(base, opts, entry) {
   }
 
   const gaze = normalizeGazeConfig(profile.gaze);
-  const customGaze = !bongoInput && (!gaze.enabled || gaze.speed !== 1) && (roles.has('eyeBallX') || roles.has('eyeBallY'));
+  let activeGazeMode = gaze.enabled ? 'cursor' : 'fixed';
+  const hasEyeBallRoles = !bongoInput && (roles.has('eyeBallX') || roles.has('eyeBallY'));
   let pointerInside = false, listening = false, still = false;
   let sampledAt = 0, sampledMode = 'idle', sampledModeTime = 0;
   const lastLook = [0, 0], kitCursorLook = [0, 0], adjustedCursorLook = [0, 0];
 
   function eyeLookForFrame(look, face, frame, dt) {
+    if (activeGazeMode === 'fixed') return [0, 0];
+    const cursorEnabled = activeGazeMode === 'cursor';
     const elapsed = Number.isFinite(frame.t) ? frame.t - sampledAt : dt;
     if (elapsed > 0) {
       // The Kit publishes one eased look vector. Recover its target from the
@@ -635,7 +643,7 @@ export async function createLive2DBody(base, opts, entry) {
         const limit = KIT_CURSOR_LOOK_RANGE[axis];
         const target = cursorActive ? clamp(lastLook[axis] + (next - lastLook[axis]) / kitBlend, -limit, limit) : 0;
         kitCursorLook[axis] += (target - kitCursorLook[axis]) * kitBlend;
-        adjustedCursorLook[axis] += ((gaze.enabled ? target : 0) - adjustedCursorLook[axis]) * eyeBlend;
+        adjustedCursorLook[axis] += ((cursorEnabled ? target : 0) - adjustedCursorLook[axis]) * eyeBlend;
         lastLook[axis] = next;
       }
       sampledAt = Number.isFinite(frame.t) ? frame.t : sampledAt + elapsed;
@@ -706,9 +714,11 @@ export async function createLive2DBody(base, opts, entry) {
       ? (frame.status === 'read' || frame.status === 'write' || frame.status === 'type' ? [0, 0.28]
         : frame.status === 'search' || frame.status === 'look' ? [Math.sin(t * 1.9) * 0.3, 0.08] : null)
       : null;
-    const rawLook = neutralPose ? [0, 0] : (Array.isArray(frame.look) ? frame.look : [0, 0]);
-    const look = statusLook ? [clamp((rawLook[0] ?? 0) * 0.4 + statusLook[0], -1, 1), clamp((rawLook[1] ?? 0) * 0.4 + statusLook[1], -1, 1)] : rawLook;
-    const eyeLook = customGaze && !neutralPose && !previewState ? eyeLookForFrame(look, face, frame, dt) : look;
+    const useFixedGaze = !neutralPose && !previewState && !bongoInput && activeGazeMode === 'fixed';
+    const rawLook = neutralPose || useFixedGaze ? [0, 0] : (Array.isArray(frame.look) ? frame.look : [0, 0]);
+    const look = statusLook && !useFixedGaze ? [clamp((rawLook[0] ?? 0) * 0.4 + statusLook[0], -1, 1), clamp((rawLook[1] ?? 0) * 0.4 + statusLook[1], -1, 1)] : rawLook;
+    const useCustomEye = hasEyeBallRoles && (activeGazeMode !== 'cursor' || gaze.speed !== 1);
+    const eyeLook = useFixedGaze ? [0, 0] : (useCustomEye && !neutralPose && !previewState ? eyeLookForFrame(look, face, frame, dt) : look);
     // Kit sends degrees. Convert them to the normalized model input before blending.
     const tilt = neutralPose ? 0 : (frame.tilt ?? 0) / (bongoInput ? 1 : 30);
     const lean = neutralPose ? 0 : (frame.lean ?? 0) / (bongoInput ? 1 : 20);
@@ -1226,7 +1236,7 @@ export async function createLive2DBody(base, opts, entry) {
     return effectPicks[pick] ?? emotionConfig.default;
   }
   const nativeParticlesAllowed = profile.kitParticles !== false;
-  const isCustomEffectStyle = (s) => Boolean(s && s !== 'native' && s !== 'none');
+  const isCustomEffectStyle = (s) => Boolean(s && s !== 'native' && s !== 'none' && s !== 'off');
   const isNativeParticlesActive = () => emotionStyle === 'native' && nativeParticlesAllowed;
   let emotionEffects, initialEmotionTrigger, animationOnlyActive = false;
   let emotionStyle = effectForScheme(initialScheme);
@@ -1664,15 +1674,18 @@ export async function createLive2DBody(base, opts, entry) {
   }
   function detectHitPart(logoPoint) {
     if (!logoPoint || !Number.isFinite(logoPoint.x) || !Number.isFinite(logoPoint.y) || !configuredTouchParts.length) return undefined;
+    const shift = cropDisplay?.shift ?? 0;
+    const unshiftedY = logoPoint.y - shift;
+    if (cropDisplay?.shape && unshiftedY > cropDisplay.shape.cut) return undefined;
     const dMap = drawableIndexMap();
-    const [mx, my] = logoToModel(logoPoint.x, logoPoint.y);
+    const [mx, my] = logoToModel(logoPoint.x, unshiftedY);
     const nx = (logoPoint.x / BOX) * 2 - 1;
-    const ny = 1 - (logoPoint.y / BOX) * 2;
+    const ny = 1 - (unshiftedY / BOX) * 2;
     for (const part of configuredTouchParts) {
       let matched = false;
       if (part.kind === 'box' && part.box) {
         const [x0, y0, x1, y1] = part.box;
-        matched = logoPoint.x >= x0 && logoPoint.x <= x1 && logoPoint.y >= y0 && logoPoint.y <= y1;
+        matched = logoPoint.x >= x0 && logoPoint.x <= x1 && unshiftedY >= y0 && unshiftedY <= y1;
       } else if (part.kind === 'mesh' && Array.isArray(part.drawables)) {
         for (const dId of part.drawables) {
           const idx = dMap.get(dId);
@@ -1692,9 +1705,12 @@ export async function createLive2DBody(base, opts, entry) {
     return undefined;
   }
   const disabledWords = new Set(opts.preview ? [] : profile.native?.disabledWords ?? []);
-  const idleDisabledWords = new Set(opts.preview ? [] : (Array.isArray(profile.native?.idleDisabledWords) ? profile.native.idleDisabledWords : (profile.native?.disabledWords ?? [])));
+  const baseIdleDisabledWords = new Set(opts.preview ? [] : (Array.isArray(profile.native?.idleDisabledWords) ? profile.native.idleDisabledWords : (profile.native?.disabledWords ?? [])));
+  let idleDisabledWords = new Set(baseIdleDisabledWords);
   const motionKind = bongoInput || profile.motion?.kind === 'stand' || placementMode === 'pin' ? 'stand' : 'roam';
-  const lockFrontFacing = Boolean(SIMPLE && motionKind === 'stand' && (bongoInput || (!fixedFacing && profile.facing !== 'mirror')));
+  const baseStandMode = Boolean(SIMPLE && motionKind === 'stand');
+  const baseLockFrontFacing = Boolean(SIMPLE && motionKind === 'stand' && (bongoInput || (!fixedFacing && profile.facing !== 'mirror')));
+  const lockFrontFacing = baseLockFrontFacing;
 
   const handleWordTriggered = (word) => {
     native?.trigger(word);
@@ -1716,8 +1732,9 @@ export async function createLive2DBody(base, opts, entry) {
     windowSnap: windowSnapEnabled,
     snapEdges: snapEdgesConfig,
     snapPose: snapPoseWord,
-    standMode: SIMPLE && motionKind === 'stand',
+    standMode: baseStandMode,
     lockFrontFacing,
+    gazeMode: activeGazeMode,
     nativeMotions: [...motionWords, ...(savedActions ? savedActions.keys() : [])],
     nativeExpressions: [...expressionWords],
     disabledWords: [...disabledWords],
@@ -1737,14 +1754,14 @@ export async function createLive2DBody(base, opts, entry) {
     const pointerBase = body.pointer.bind(body);
     body.pointer = (type, point) => {
       if (type === 'move' || type === 'down' || type === 'up') wakeFromIdleThrottle();
-      if (customGaze) {
+      if (!bongoInput) {
         if (type === 'move' || type === 'down') pointerInside = true;
         else if (type === 'leave' && !body.layout().pressing) pointerInside = false;
       }
       if (grabReaction && type === 'cancel') grabReaction.release();
       return pointerBase(type, point);
     };
-    if (customGaze) {
+    if (!bongoInput) {
       const setBase = body.set.bind(body);
       body.set = (state) => {
         if (typeof state?.listening === 'boolean') listening = state.listening;
@@ -1827,11 +1844,118 @@ export async function createLive2DBody(base, opts, entry) {
       if (!opts.preview) throw Error(renderFailure);
     }
   };
+  function applyControlScheme(scheme) {
+    if (profile.bongo || opts.preview) return;
+    const picks = controlPicksForScheme(scheme);
+    const patch = {};
+
+    // 1) Shell motion axis (`figureshell`)
+    let nextShell = baseShellPhysics;
+    let nextBreath = baseBreathingScale;
+    let nextDrag = baseDragFeedback;
+    let nextCartoon = baseCartoonExtras;
+    if (picks.shell === 'on') {
+      nextShell = true;
+      nextBreath = true;
+      nextDrag = baseDragFeedback > 0 ? baseDragFeedback : 1;
+      nextCartoon = baseCartoonExtras;
+    } else if (picks.shell === 'soft') {
+      nextShell = true;
+      nextBreath = true;
+      nextDrag = 0.35;
+      nextCartoon = false;
+    } else if (picks.shell === 'off') {
+      nextShell = false;
+      nextBreath = false;
+      nextDrag = 0;
+      nextCartoon = false;
+    }
+    shellPhysicsEnabled = nextShell;
+    cartoonExtrasEnabled = nextCartoon;
+    dragFeedback = nextDrag;
+    handlingStrength = DRAG_FEEDBACK_BASE * dragFeedback;
+    patch.shellPhysics = nextShell;
+    patch.breathingScale = nextBreath;
+    patch.dragFeedback = nextDrag;
+    patch.cartoonExtras = nextCartoon;
+    patch.eyeSwapBlink = nextCartoon;
+    patch.mouthOscillation = nextCartoon;
+
+    // 2) Idle behavior axis (`figureidle`)
+    const allEditorIdleMuted = baseIdleDisabledWords.has('idle') || baseIdleDisabledWords.size >= 18;
+    if (picks.idle === 'quiet') {
+      idleDisabledWords = new Set(allPackWords);
+      patch.quietIdle = true;
+      patch.idleDisabledWords = [...idleDisabledWords];
+      patch.randomBehavior = { mode: 'off', intervalSec: randomBehaviorConfig.intervalSec };
+    } else if (picks.idle === 'lively') {
+      const unmuted = allEditorIdleMuted
+        ? new Set(disabledWords)
+        : new Set(baseIdleDisabledWords);
+      idleDisabledWords = unmuted;
+      patch.quietIdle = false;
+      patch.idleDisabledWords = [...idleDisabledWords];
+      patch.randomBehavior = {
+        mode: randomBehaviorConfig.mode !== 'off' ? randomBehaviorConfig.mode : 'both',
+        intervalSec: randomBehaviorConfig.mode !== 'off' ? randomBehaviorConfig.intervalSec : 25,
+      };
+    } else if (picks.idle === 'auto') {
+      const unmuted = allEditorIdleMuted
+        ? new Set(disabledWords)
+        : new Set(baseIdleDisabledWords);
+      idleDisabledWords = unmuted;
+      patch.quietIdle = false;
+      patch.idleDisabledWords = [...idleDisabledWords];
+      patch.randomBehavior = { mode: 'off', intervalSec: randomBehaviorConfig.intervalSec };
+    } else {
+      idleDisabledWords = new Set(baseIdleDisabledWords);
+      patch.quietIdle = false;
+      patch.idleDisabledWords = [...idleDisabledWords];
+      patch.randomBehavior = randomBehaviorConfig;
+    }
+
+    // 3) Gaze tracking axis (`figuregaze`)
+    activeGazeMode = picks.gaze ? picks.gaze : (gaze.enabled ? 'cursor' : 'fixed');
+    patch.gazeMode = activeGazeMode;
+
+    // 4) Movement & docking axis (`figurestance`)
+    if (picks.stance === 'roam') {
+      patch.standMode = false;
+      patch.lockFrontFacing = false;
+      patch.windowLedges = false;
+      patch.screenSides = false;
+    } else if (picks.stance === 'stand') {
+      patch.standMode = true;
+      patch.lockFrontFacing = !fixedFacing && profile.facing !== 'mirror';
+      patch.windowLedges = false;
+      patch.screenSides = false;
+    } else if (picks.stance === 'window') {
+      patch.standMode = false;
+      patch.lockFrontFacing = false;
+      patch.windowLedges = true;
+      patch.screenSides = false;
+    } else if (picks.stance === 'sides') {
+      patch.standMode = false;
+      patch.lockFrontFacing = false;
+      patch.windowLedges = true;
+      patch.screenSides = true;
+    } else {
+      patch.standMode = baseStandMode;
+      patch.lockFrontFacing = baseLockFrontFacing;
+      patch.windowLedges = windowSnapEnabled;
+      patch.screenSides = Boolean(snapEdgesConfig.screenSides);
+    }
+
+    body.configure(patch);
+  }
+  applyControlScheme(initialScheme);
+
   body.setScheme = async (id) => {
     wakeFromIdleThrottle();
     const scheme = resolveScheme(id);
     selectEmotionStyle(effectForScheme(scheme));
     body.configure({ kitParticles: isNativeParticlesActive() });
+    applyControlScheme(scheme);
     changeWardrobe(() => wardrobe.scheme(scheme));
     setCrop(schemeCrop(scheme));
   };

@@ -25,6 +25,7 @@ export const LIVE2D: WorldDefinition<Live2dSection> = {
     emotionEffects: '',
     emotionEffectSize: 'medium',
     themePalettes: '',
+    controlAxes: '',
     clean: false,
     autoDelete: false,
     adaptationMode: '', // Unset preserves the legacy AI preference.

@@ -16,7 +16,6 @@ export function normalizeBodyCrop(value) {
 
 export function bodyCropForScheme(value, scheme) {
   const crop = normalizeBodyCrop(value);
-  if (!value) return crop;
   for (const option of String(scheme ?? '').split('-')) {
     if (option === BODY_CROP_OPTIONS.full) crop.mode = 'full';
     if (option === BODY_CROP_OPTIONS.upper) crop.mode = 'upper';

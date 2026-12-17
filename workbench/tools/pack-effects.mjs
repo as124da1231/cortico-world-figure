@@ -24,7 +24,7 @@ const variants = {
 export async function writePackEffects(runtime, pack, manifest, value, size) {
   const styles = normalizeEmotionEffects(value);
   const activeStyles = styles.filter(style=>style !== 'none');
-  const selected = activeStyles.filter(style=>style !== 'native');
+  const selected = activeStyles.filter(style=>style !== 'native' && style !== 'off');
   setEmotionEffectAxis(manifest,styles);
   const source = join(runtime,'backends','emotion-effects');
   const target = join(pack,'backends','emotion-effects');

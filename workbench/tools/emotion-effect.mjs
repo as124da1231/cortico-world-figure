@@ -1,4 +1,4 @@
-export const EMOTION_EFFECTS = Object.freeze(['native', 'kaomoji', 'orb', 'flow', 'bubbles', 'softglow']);
+export const EMOTION_EFFECTS = Object.freeze(['native', 'off', 'kaomoji', 'orb', 'flow', 'bubbles', 'softglow']);
 export const EMOTION_EFFECT_SIZES = Object.freeze(['small', 'medium', 'large']);
 export const NO_NATIVE_EFFECT_TOKEN = 'no-native';
 
@@ -37,6 +37,7 @@ export const EMOTION_EFFECT_AXIS = 'figureeffects';
 export const EMOTION_EFFECT_THUMBS = 'thumb/effects';
 const emotionEffectNames = {
   native: ['Coo 原有特效', 'Coo original effects'],
+  off: ['无特效', 'No effects'],
   kaomoji: ['颜文字', 'Kaomoji'],
   orb: ['情绪球', 'Emotion orb'],
   flow: ['全身粒子流', 'Full-body particle flow'],
@@ -47,7 +48,7 @@ const emotionEffectNames = {
 export function setEmotionEffectAxis(manifest, value) {
   const styles = normalizeEmotionEffects(value);
   const activeStyles = styles.filter((style) => style !== 'none');
-  const hasCustomEffect = activeStyles.some((style) => style !== 'native');
+  const hasCustomEffect = activeStyles.some((style) => style !== 'native' && style !== 'off');
   const options = activeStyles.map((style) => {
     const [zh, en] = emotionEffectNames[style];
     return { id: 'figurefx' + style, name: { zh, en }, thumb: EMOTION_EFFECT_THUMBS + '/' + style + '.png' };

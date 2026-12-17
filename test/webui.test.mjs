@@ -254,14 +254,14 @@ test('the effects tab lets Coo original be toggled off (none / no-native) and sa
   const {root, configCalls, guards} = await mount(t, {effects:true, appearanceValues:{emotionEffect:'flow'}});
   const cards = [...root.querySelectorAll('.l2d-effect-card')];
   const checks = cards.map(card => card.querySelector('input[type="checkbox"]'));
-  assert.deepEqual(checks.map(input => input.value), ['native','kaomoji','orb','flow','bubbles','softglow']);
+  assert.deepEqual(checks.map(input => input.value), ['native','off','kaomoji','orb','flow','bubbles','softglow']);
   assert.equal(root.querySelectorAll('.l2d-effects-grid :is(img,svg,canvas)').length, 0);
   assert.ok(cards.every(card => card.querySelector('.l2d-effect-symbol[aria-hidden="true"]').textContent.trim()
     && card.querySelector('small').textContent.trim()));
   assert(checks[0].checked && !checks[0].disabled);
   assert.deepEqual(checks.filter(input=>input.checked).map(input=>input.value),['native','flow']);
   assert.ok(root.querySelector('.l2d-panel-version .l2d-version-corner'));
-  cards[4].click();
+  cards[5].click();
   await tick();
   assert.deepEqual(configCalls, [{group:'figure', values:{'worlds.figure.emotionEffects':'flow,bubbles','worlds.figure.emotionEffectSize':'medium'}}]);
   assert.deepEqual(checks.filter(input=>input.checked).map(input=>input.value),['native','flow','bubbles']);
@@ -270,9 +270,9 @@ test('the effects tab lets Coo original be toggled off (none / no-native) and sa
   await tick();
   assert.equal(configCalls.at(-1).values['worlds.figure.emotionEffects'], 'no-native,flow,bubbles');
   // Uncheck remaining optional effects -> saves 'none' (all mood particles off)
-  cards[3].click();
-  await tick();
   cards[4].click();
+  await tick();
+  cards[5].click();
   await tick();
   assert.equal(configCalls.at(-1).values['worlds.figure.emotionEffects'], 'none');
   assert.deepEqual(checks.filter(input=>input.checked).map(input=>input.value), []);
@@ -323,6 +323,47 @@ test('personalization includes multiple Coo themes independently of optional eff
   assert(clear.disabled);
   assert.deepEqual(configCalls.at(-1),{group:'figure',values:{'worlds.figure.themePalettes':''}});
   assert(root.querySelector('[name="l2d-pet-effect"][value="flow"]').checked);
+});
+
+test('personalization shortcut axes and sync button save controlAxes and invoke syncInstalledAppearance', async t => {
+  let synced = 0;
+  const {root, configCalls} = await mount(t, {
+    effects: true,
+    appearanceValues: { controlAxes: ['framing', 'idle'] },
+    invoke(method) {
+      if (method === 'syncInstalledAppearance') {
+        synced++;
+        return { updated: ['akari', 'tororo'] };
+      }
+      return undefined;
+    },
+  });
+  const axisCards = [...root.querySelectorAll('.l2d-axis-card')];
+  const axisInputs = axisCards.map(c => c.querySelector('input[name="l2d-control-axis"]'));
+  assert.deepEqual(axisInputs.map(i => i.value), ['framing', 'idle', 'shell', 'gaze', 'stance']);
+  assert.deepEqual(axisInputs.filter(i => i.checked).map(i => i.value), ['framing', 'idle']);
+
+  const [recommendBtn, allBtn, clearBtn] = root.querySelectorAll('.l2d-axes-actions button');
+  recommendBtn.click();
+  await tick();
+  assert.equal(configCalls.at(-1).values['worlds.figure.controlAxes'], 'framing,idle,shell,gaze');
+  allBtn.click();
+  await tick();
+  assert.equal(configCalls.at(-1).values['worlds.figure.controlAxes'], 'framing,idle,shell,gaze,stance');
+  clearBtn.click();
+  await tick();
+  assert.equal(configCalls.at(-1).values['worlds.figure.controlAxes'], '');
+
+  // Check native + off effect card -> saves 'off' (serialized ['native', 'off'])
+  root.querySelector('[name="l2d-pet-effect"][value="off"]').click();
+  await tick();
+  assert.equal(configCalls.at(-1).values['worlds.figure.emotionEffects'], 'off');
+
+  const syncBtn = root.querySelector('.l2d-effects-sync');
+  syncBtn.click();
+  await tick();
+  assert.equal(synced, 1);
+  assert.match(root.querySelector('.l2d-effects-status').textContent, /已同步 2 个/);
 });
 
 test('effect card selection rolls back after a failed save and can be retried', async t => {

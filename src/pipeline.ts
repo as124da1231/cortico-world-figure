@@ -15,6 +15,7 @@ import { packFingerprint } from './pack-fingerprint.ts';
 import { writePackEffects } from '../workbench/tools/pack-effects.mjs';
 import { EMOTION_EFFECT_AXIS, EMOTION_EFFECTS } from '../workbench/tools/emotion-effect.mjs';
 import { writePackThemes } from '../workbench/tools/pack-themes.mjs';
+import { writePackControlAxes } from '../workbench/tools/pack-control-axes.mjs';
 import {
   PACK_LICENSES_TEXT,
   PACK_RUNTIME_VERSION,
@@ -85,7 +86,7 @@ export async function refreshPackRuntime(runtime: string, pack: string): Promise
 }
 
 /** Apply appearance choices to a private copy of a Figure-generated pack. */
-export async function setPackAppearance(pack: string, value?: unknown, size?: unknown, themePalettes?: unknown): Promise<void> {
+export async function setPackAppearance(pack: string, value?: unknown, size?: unknown, themePalettes?: unknown, controlAxes?: unknown): Promise<void> {
   const manifestFile = join(pack, 'figure.json');
   const manifest = parseFigureJson(await readFile(manifestFile, 'utf8'));
   const build = await readFile(join(pack, 'build.json'), 'utf8').then(parseFigureJson).catch(() => null);
@@ -107,6 +108,7 @@ export async function setPackAppearance(pack: string, value?: unknown, size?: un
       : legacyEffect;
     size = /^export const emotionEffectSize = ["']([a-z]+)["'];\s*$/m.exec(styleFile)?.[1];
   }
+  await writePackControlAxes(pack, manifest, controlAxes);
   await writePackThemes(pack, manifest, themePalettes);
   await writePackEffects(fileURLToPath(new URL('../workbench/pack/',import.meta.url)),pack,manifest,value,size);
   await writeFile(manifestFile, JSON.stringify(manifest, null, 2) + '\n', 'utf8');
@@ -323,7 +325,7 @@ export async function buildPack(
   workbenchDir: string,
   modelDir: string,
   workDir: string,
-  opts: { fit?: unknown; native?: unknown; render?: unknown; placement?: string; windowSnap?: boolean; snapEdges?: { windowTop?: boolean; screenSides?: boolean }; snapPose?: string; idleThrottle?: boolean; randomBehavior?: { mode?: string; intervalSec?: number }; groundShadow?: boolean; touchParts?: unknown[]; emotionEffects?: string[]; emotionEffectSize?: string; themePalettes?: string[]; modelFile?: string; maxTexture?: number; clean?: boolean; corePath?: string; desktopSourceId?: string; signal?: AbortSignal } = {},
+  opts: { fit?: unknown; native?: unknown; render?: unknown; placement?: string; windowSnap?: boolean; snapEdges?: { windowTop?: boolean; screenSides?: boolean }; snapPose?: string; idleThrottle?: boolean; randomBehavior?: { mode?: string; intervalSec?: number }; groundShadow?: boolean; touchParts?: unknown[]; emotionEffects?: string[]; emotionEffectSize?: string; themePalettes?: string[]; controlAxes?: string[]; modelFile?: string; maxTexture?: number; clean?: boolean; corePath?: string; desktopSourceId?: string; signal?: AbortSignal } = {},
 ): Promise<string> {
   const builds = join(workDir, 'builds');
   await mkdir(builds, { recursive: true });
@@ -340,14 +342,14 @@ export async function buildPack(
   if (opts.desktopSourceId) args.push('--desktop-source', '--id', opts.desktopSourceId);
   if (opts.clean) args.push('--clean');
   let overrideFile = '';
-  if (opts.fit || opts.native || opts.render || opts.placement !== undefined || opts.windowSnap !== undefined || opts.snapEdges !== undefined || opts.snapPose !== undefined || opts.idleThrottle !== undefined || opts.randomBehavior !== undefined || opts.groundShadow !== undefined || opts.touchParts !== undefined || opts.emotionEffects || opts.emotionEffectSize || opts.themePalettes?.length) {
+  if (opts.fit || opts.native || opts.render || opts.placement !== undefined || opts.windowSnap !== undefined || opts.snapEdges !== undefined || opts.snapPose !== undefined || opts.idleThrottle !== undefined || opts.randomBehavior !== undefined || opts.groundShadow !== undefined || opts.touchParts !== undefined || opts.emotionEffects || opts.emotionEffectSize || opts.themePalettes?.length || opts.controlAxes?.length) {
     overrideFile = join(workDir, `overrides-${randomUUID()}.json`);
     await writeFile(overrideFile, JSON.stringify({
       fit: opts.fit, native: opts.native, render: opts.render, placement: opts.placement,
       windowSnap: opts.windowSnap, snapEdges: opts.snapEdges, snapPose: opts.snapPose,
       idleThrottle: opts.idleThrottle, randomBehavior: opts.randomBehavior,
       groundShadow: opts.groundShadow, touchParts: opts.touchParts,
-      emotionEffects: opts.emotionEffects, emotionEffectSize: opts.emotionEffectSize, themePalettes: opts.themePalettes,
+      emotionEffects: opts.emotionEffects, emotionEffectSize: opts.emotionEffectSize, themePalettes: opts.themePalettes, controlAxes: opts.controlAxes,
     }, null, 2), 'utf8');
     args.push('--overrides', overrideFile);
   }
@@ -684,6 +686,10 @@ export async function editPack(packDir: string, patch: PackEdit): Promise<void> 
       } else if (existingMoves.length) manifest.moves = existingMoves;
       else delete manifest.moves;
     }
+    if (live2dProfile) {
+      const updatedProfileText = writes.find(w => w.file === live2dProfile.file)?.after ?? live2dProfile.text;
+      await writePackControlAxes(packDir, manifest, undefined, { profileText: updatedProfileText });
+    }
   }
   const nextManifest = JSON.stringify(manifest, null, 2) + '\n';
   if (nextManifest !== original) writes.unshift({ file, before: original, after: nextManifest });
@@ -748,7 +754,10 @@ export async function scanInstalledFigurePacks(figuresDir: string, _runtimeDir: 
       ? (bongoCoreText.includes('preserveDrawingBuffer')
         && bongoRuntimeText.includes('calibrateBongoAxisSigns')
         && existsSync(join(dir, 'backends', 'bongo-config.js')))
-      : (existsSync(join(dir, 'backends', 'pet-body.js')) && live2dText.includes('preserveDrawingBuffer'));
+      : (existsSync(join(dir, 'backends', 'pet-body.js'))
+        && existsSync(join(dir, 'backends', 'control-axes.js'))
+        && live2dText.includes('preserveDrawingBuffer')
+        && live2dText.includes('unshiftedY'));
     if (build.runtimeVersion === PACK_RUNTIME_VERSION && hasCurrentBackend) continue;
     outdated.push({
       id: String(manifest.id),
@@ -817,4 +826,59 @@ export async function refreshInstalledFigurePacks(
     }
   }
   return { updated, skipped };
+}
+
+export async function syncInstalledPackAppearance(
+  figuresDir: string,
+  runtimeDir: string,
+  opts: {
+    emotionEffects?: unknown;
+    emotionEffectSize?: unknown;
+    themePalettes?: unknown;
+    controlAxes?: unknown;
+    signal?: AbortSignal;
+    prepareExtra?: (pendingDir: string) => Promise<void>;
+  } = {},
+): Promise<{ updated: string[] }> {
+  opts.signal?.throwIfAborted();
+  if (!existsSync(figuresDir)) return { updated: [] };
+  figuresDir = await canonicalPath(figuresDir);
+  const entries = await readdir(figuresDir, { withFileTypes: true }).catch(() => []);
+  const updated: string[] = [];
+  for (const entry of entries) {
+    if (!entry.isDirectory() || entry.name.startsWith('.')) continue;
+    const dir = join(figuresDir, entry.name);
+    const build = await readFile(join(dir, 'build.json'), 'utf8').then(parseFigureJson).catch(() => null);
+    const manifest = await readFile(join(dir, 'figure.json'), 'utf8').then(parseFigureJson).catch(() => null);
+    if (build?.tool !== 'cortico-live2d-pack' || !manifest?.id) continue;
+    opts.signal?.throwIfAborted();
+    await assertRegularTree(dir);
+    const beforeManifest = await readPackManifest(dir);
+    const nonce = randomUUID();
+    const pending = childPath(figuresDir, `.${beforeManifest.id}-appsync-${nonce}`);
+    const previous = childPath(figuresDir, `.${beforeManifest.id}-appprev-${nonce}`);
+    let swapped = false;
+    try {
+      await cp(dir, pending, { recursive: true, dereference: false });
+      await refreshPackRuntime(runtimeDir, pending);
+      await setPackAppearance(pending, opts.emotionEffects, opts.emotionEffectSize, opts.themePalettes, opts.controlAxes);
+      await opts.prepareExtra?.(pending);
+      const afterManifest = await readPackManifest(pending);
+      if (afterManifest.id !== beforeManifest.id) throw new Error('同步个性化设置不能改变形象 ID');
+      await checkPackRuntime(pending, afterManifest.entry, afterManifest.export);
+      await rename(dir, previous);
+      swapped = true;
+      await rename(pending, dir);
+      await rm(previous, { recursive: true, force: true }).catch(() => {});
+      updated.push(beforeManifest.id);
+    } catch (error) {
+      if (swapped && !existsSync(dir) && existsSync(previous)) {
+        await rename(previous, dir).catch(() => {});
+      }
+      await rm(pending, { recursive: true, force: true }).catch(() => {});
+      throw error;
+    }
+  }
+  updated.sort();
+  return { updated };
 }
