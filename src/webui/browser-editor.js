@@ -531,7 +531,7 @@ async function startStudio() {
       if (method === 'manualSkipImages') return studioRequest('skip-images', {}, current.owner);
       if (method === 'manualSaveProgress') return studioRequest('save-progress', undefined, current.owner);
       if (method === 'manualSave') {
-        const value = { bindings: args[1], wardrobe: args[2], disabledWords: args[3], clickPool: args[4], grabReaction: args[5], ...(args[6] !== undefined ? { touchParts: args[6] } : {}), ...(args[7] !== undefined ? { presets: args[7] } : {}) };
+        const value = { bindings: args[1], wardrobe: args[2], disabledWords: args[3], clickPool: args[4], grabReaction: args[5], ...(args[6] !== undefined ? { touchParts: args[6] } : {}), ...(args[7] !== undefined ? { presets: args[7] } : {}), ...(args[8] !== undefined ? { idleDisabledWords: args[8] } : {}) };
         const fingerprint = JSON.stringify(value);
         if (submission?.fingerprint !== fingerprint) submission = { id: crypto.randomUUID(), fingerprint };
         const body = { ...value, id: submission.id };

@@ -1436,6 +1436,12 @@ export default {
           gainWrap.hidden = d.tunable === false;
           motionControls.appendChild(gainWrap);
 
+          const shellMaster = el('input', 'l2d-switch');
+          shellMaster.id = 'l2d-edit-shell-physics';
+          shellMaster.type = 'checkbox';
+          shellMaster.setAttribute('role', 'switch');
+          shellMaster.checked = d.shellPhysics !== false;
+
           const drag = el('input', 'l2d-range');
           drag.id = 'l2d-edit-drag-feedback';
           drag.type = 'range';
@@ -1443,6 +1449,35 @@ export default {
           drag.max = '150';
           drag.step = '5';
           drag.value = String(Math.round((d.dragFeedback ?? 1) * 100));
+
+          const scaleBreath = el('input', 'l2d-switch');
+          scaleBreath.id = 'l2d-edit-breathing-scale';
+          scaleBreath.type = 'checkbox';
+          scaleBreath.setAttribute('role', 'switch');
+          scaleBreath.checked = d.breathingScale !== false;
+
+          const cartoonSwitch = el('input', 'l2d-switch');
+          cartoonSwitch.id = 'l2d-edit-cartoon-extras';
+          cartoonSwitch.type = 'checkbox';
+          cartoonSwitch.setAttribute('role', 'switch');
+          cartoonSwitch.checked = d.cartoonExtras === true;
+
+          const hasShellMaster = typeof d.shellPhysics === 'boolean';
+          const hasAnyShellSub = typeof d.dragFeedback === 'number' || typeof d.breathingScale === 'boolean' || typeof d.cartoonExtras === 'boolean';
+          const shellCard = el('div', hasShellMaster ? 'l2d-shell-card' : 'l2d-shell-plain');
+
+          if (hasShellMaster) {
+            const shellHead = el('div', 'l2d-shell-head');
+            const masterLabel = el('label', 'l2d-label-row l2d-shell-master-row');
+            const masterHint = el('p', 'l2d-hint', t('统一控制立绘容器的拖拽形变、呼吸起伏与果冻弹跳；关闭后外框保持刚性静止。', 'Controls container sway, breathing scale and bounce; keeps the outer frame rigid when off.'));
+            masterHint.id = 'l2d-shell-physics-hint';
+            shellMaster.setAttribute('aria-describedby', masterHint.id);
+            masterLabel.append(el('span', 'l2d-shell-title', t('启用外框物理动效', 'Outer shell physics')), shellMaster);
+            shellHead.append(masterLabel, masterHint);
+            shellCard.append(shellHead);
+          }
+
+          const shellBody = el('div', 'l2d-shell-body');
           if (typeof d.dragFeedback === 'number') {
             const dragField = el('div', 'l2d-field l2d-profile-drag');
             const row = el('div', 'l2d-label-row');
@@ -1450,7 +1485,7 @@ export default {
             label.htmlFor = drag.id;
             const reading = el('output', 'l2d-out');
             reading.setAttribute('for', drag.id);
-            const description = el('p', 'l2d-hint', t('调整拖起、移动和松手时的晃动与形变。100% 为默认。', 'Adjusts sway and deformation when picking up, dragging and releasing. The default is 100%.'));
+            const description = el('p', 'l2d-hint', t('调整拖起、移动和松手时的倾斜与形变幅度。0% 完全刚性，100% 为默认。', 'Adjusts tilt and deformation when picking up, dragging and releasing. 0% is rigid; 100% is default.'));
             description.id = 'l2d-drag-feedback-hint';
             drag.setAttribute('aria-describedby', description.id);
             const readDrag = () => {
@@ -1461,8 +1496,48 @@ export default {
             readDrag();
             row.append(label, reading);
             dragField.append(row, drag, description);
-            motionPane.prepend(dragField);
+            shellBody.append(dragField);
           }
+
+          if (typeof d.breathingScale === 'boolean') {
+            const scaleField = el('div', 'l2d-field');
+            const scaleLabel = el('label', 'l2d-label-row');
+            const scaleHint = el('p', 'l2d-hint', t('让整张立绘随呼吸轻微缩放，播放纯原生动画期间自动平滑退让。', 'Gently scales the outer frame with breathing and yields automatically during pure native clips.'));
+            scaleHint.id = 'l2d-breathing-scale-hint';
+            scaleBreath.setAttribute('aria-describedby', scaleHint.id);
+            scaleLabel.append(el('span', 'l2d-label', t('立绘呼吸缩放', 'Figure breathing scale')), scaleBreath);
+            scaleField.append(scaleLabel, scaleHint);
+            shellBody.append(scaleField);
+          }
+
+          if (typeof d.cartoonExtras === 'boolean') {
+            const cartoonField = el('div', 'l2d-field');
+            const cartoonLabel = el('label', 'l2d-label-row');
+            const cartoonHint = el('p', 'l2d-hint', t('切表情时的果冻弹跳，以及未绑定原生动作词时的外框摇摆代演（已绑原生资源自动让权）。', 'Expression bounce and cartoon sway fallback for unbound words (native bindings always take priority).'));
+            cartoonHint.id = 'l2d-cartoon-extras-hint';
+            cartoonSwitch.setAttribute('aria-describedby', cartoonHint.id);
+            cartoonLabel.append(el('span', 'l2d-label', t('卡通附加反应', 'Cartoon shell extras')), cartoonSwitch);
+            cartoonField.append(cartoonLabel, cartoonHint);
+            shellBody.append(cartoonField);
+          }
+
+          if (shellBody.childElementCount) shellCard.append(shellBody);
+          if (hasShellMaster || hasAnyShellSub) {
+            const shellSection = el('section', 'l2d-profile-section l2d-shell-section');
+            shellSection.append(shellCard);
+            motionPane.prepend(shellSection);
+          }
+
+          const syncShellSubControls = () => {
+            if (!hasShellMaster) return;
+            const on = shellMaster.checked;
+            shellCard.classList.toggle('is-off', !on);
+            scaleBreath.disabled = !on;
+            drag.disabled = !on;
+            cartoonSwitch.disabled = !on;
+          };
+          shellMaster.addEventListener('change', syncShellSubControls);
+          syncShellSubControls();
 
           const breathLabel = el('label', 'l2d-label-row');
           const breath = el('input', 'l2d-switch');
@@ -1472,27 +1547,12 @@ export default {
           breath.checked = d.idleBreath !== false;
           breathLabel.append(el('span', 'l2d-label', t('模型呼吸', 'Model breathing')), breath);
           if (typeof d.idleBreath === 'boolean') {
-            const breathHint = el('p', 'l2d-hint', t('控制模型本身的呼吸起伏。', 'Controls breathing within the model.'));
+            const breathHint = el('p', 'l2d-hint', t('控制模型内部自带呼吸参数的起伏。', 'Controls internal breathing parameters within the model.'));
             breathHint.id = 'l2d-idle-breath-hint';
             breath.setAttribute('aria-describedby', breathHint.id);
             const breathField = el('div', 'l2d-field');
             breathField.append(breathLabel, breathHint);
             appearanceControls.appendChild(breathField);
-          }
-
-          const scaleBreath = el('input', 'l2d-switch');
-          scaleBreath.type = 'checkbox';
-          scaleBreath.setAttribute('role', 'switch');
-          scaleBreath.checked = d.breathingScale !== false;
-          if (typeof d.breathingScale === 'boolean') {
-            const scaleField = el('div', 'l2d-field');
-            const scaleLabel = el('label', 'l2d-label-row');
-            const scaleHint = el('p', 'l2d-hint', t('让整张立绘按呼吸节奏轻微缩放。', 'Gently scales the entire figure as it breathes.'));
-            scaleHint.id = 'l2d-breathing-scale-hint';
-            scaleBreath.setAttribute('aria-describedby', scaleHint.id);
-            scaleLabel.append(el('span', 'l2d-label', t('立绘呼吸缩放', 'Figure breathing scale')), scaleBreath);
-            scaleField.append(scaleLabel, scaleHint);
-            appearanceControls.appendChild(scaleField);
           }
 
           const flipLabel = el('label', 'l2d-label-row');
@@ -1501,7 +1561,11 @@ export default {
           flip.setAttribute('role', 'switch');
           flip.checked = d.allowFlip !== false;
           flipLabel.append(el('span', 'l2d-label', t('允许左右翻面', 'Allow horizontal flipping')), flip);
-          if (typeof d.allowFlip === 'boolean') appearanceControls.appendChild(flipLabel);
+          if (typeof d.allowFlip === 'boolean') {
+            const flipField = el('div', 'l2d-field');
+            flipField.append(flipLabel, el('p', 'l2d-hint', t('桌面走动或贴靠右侧屏幕边缘时自动朝向对应方向。', 'Faces the walking direction or inward when docked on the right screen edge.')));
+            appearanceControls.appendChild(flipField);
+          }
 
           const shadowSwitch = el('input', 'l2d-switch');
           shadowSwitch.type = 'checkbox';
@@ -1517,7 +1581,27 @@ export default {
             shadowField.append(shadowLabel, shadowHint);
             appearanceControls.appendChild(shadowField);
           }
-          if (appearanceControls.childElementCount) appearancePane.append(appearanceControls);
+
+          const kitParticlesSwitch = el('input', 'l2d-switch');
+          kitParticlesSwitch.type = 'checkbox';
+          kitParticlesSwitch.id = 'l2d-edit-kit-particles';
+          kitParticlesSwitch.setAttribute('role', 'switch');
+          kitParticlesSwitch.checked = d.kitParticles !== false;
+          if (typeof d.kitParticles === 'boolean') {
+            const kpField = el('div', 'l2d-field');
+            const kpLabel = el('label', 'l2d-label-row');
+            const kpHint = el('p', 'l2d-hint', t('控制喜欢、难过、睡觉与跳舞时冒出的 Coo 原生爱心、眼泪、睡眠符号与音符。', 'Shows floating Coo hearts, tears, sleep Zs and musical notes on mood changes.'));
+            kpHint.id = 'l2d-kit-particles-hint';
+            kitParticlesSwitch.setAttribute('aria-describedby', kpHint.id);
+            kpLabel.append(el('span', 'l2d-label', t('显示原生情绪符号', 'Coo mood symbols')), kitParticlesSwitch);
+            kpField.append(kpLabel, kpHint);
+            appearanceControls.appendChild(kpField);
+          }
+          if (appearanceControls.childElementCount) {
+            const appearanceSection = el('section', 'l2d-profile-section');
+            appearanceSection.append(el('h4', 'l2d-profile-heading', t('立绘与舞台', 'Model & stage')), appearanceControls);
+            appearancePane.append(appearanceSection);
+          }
 
           let placement = d.placement === 'windows' ? 'floor' : d.placement;
           const snapSwitch = el('input', 'l2d-switch');
@@ -1624,10 +1708,14 @@ export default {
             throttleField.append(throttleRow, el('p', 'l2d-hint', t('静置超过 45 秒自动降至 15 FPS，交互首帧立即恢复 60 FPS。', 'Drops to 15 FPS after 45s quiet and wakes immediately on interaction.')));
 
             const randField = el('div', 'l2d-field');
-            randField.append(el('label', 'l2d-label', t('定时随机闲置行为', 'Timed random idle behavior')));
+            randomModeSelect.id = 'l2d-edit-random-mode';
+            const randLabel = el('label', 'l2d-label', t('定时随机闲置行为', 'Timed random idle behavior'));
+            randLabel.htmlFor = randomModeSelect.id;
             const randCtrl = el('div', 'l2d-inline-controls');
-            randCtrl.append(randomModeSelect, randomSecInput, el('span', 'l2d-hint', t('秒/次', 'sec')));
-            randField.append(randCtrl);
+            const randInterval = el('span', 'l2d-random-interval');
+            randInterval.append(randomSecInput, el('span', 'l2d-hint', t('秒/次', 'sec')));
+            randCtrl.append(randomModeSelect, randInterval);
+            randField.append(randLabel, randCtrl, el('p', 'l2d-hint', t('仅从动作工坊中开启「待机自发」的词条里抽取。', 'Picks only from words with Idle auto-trigger enabled in the Studio.')));
             idleSwitches.append(throttleField, randField);
             idleSec.append(idleSwitches);
             deferredIdleRuntimeSection = idleSec;
@@ -1729,14 +1817,14 @@ export default {
           }
 
           const currentRandomVal = () => ({ mode: randomModeSelect.value, intervalSec: Math.min(600, Math.max(5, Math.round(Number(randomSecInput.value) || 30))) });
-          const initialEdit = () => JSON.stringify([fields.name.value, fields.about.value, gain.value, drag.value, breath.checked, scaleBreath.checked, flip.checked, shadowSwitch.checked, placement, snapSwitch.checked, sideSnapSwitch.checked, snapPoseSelect.value, idleThrottleSwitch.checked, currentRandomVal(), clickReaction, style.value, framing?.value(), gazeValue?.()]);
+          const initialEdit = () => JSON.stringify([fields.name.value, fields.about.value, gain.value, drag.value, breath.checked, shellMaster.checked, scaleBreath.checked, cartoonSwitch.checked, flip.checked, shadowSwitch.checked, kitParticlesSwitch.checked, placement, snapSwitch.checked, sideSnapSwitch.checked, snapPoseSelect.value, idleThrottleSwitch.checked, currentRandomVal(), clickReaction, style.value, framing?.value(), gazeValue?.()]);
           const initialValues = initialEdit();
           const initialGaze = gazeValue?.();
           const initialName = fields.name.value;
           const initialAbout = fields.about.value;
           const initialGain = gain.value, initialDrag = drag.value;
-          const initialBreath = breath.checked, initialScaleBreath = scaleBreath.checked;
-          const initialFlip = flip.checked, initialShadow = shadowSwitch.checked, initialSnap = snapSwitch.checked, initialSideSnap = sideSnapSwitch.checked;
+          const initialBreath = breath.checked, initialShellPhysics = shellMaster.checked, initialScaleBreath = scaleBreath.checked, initialCartoonExtras = cartoonSwitch.checked;
+          const initialFlip = flip.checked, initialShadow = shadowSwitch.checked, initialKitParticles = kitParticlesSwitch.checked, initialSnap = snapSwitch.checked, initialSideSnap = sideSnapSwitch.checked;
           const initialSnapPose = snapPoseSelect.value, initialIdleThrottle = idleThrottleSwitch.checked, initialRandomStr = JSON.stringify(currentRandomVal()), initialStyle = style.value;
           editDirty = () => initialEdit() !== initialValues;
 
@@ -1842,7 +1930,9 @@ export default {
                 ...(d.tunable !== false && gain.value !== initialGain ? {bodyGain:Number(gain.value)} : {}),
                 ...(typeof d.dragFeedback === 'number' && drag.value !== initialDrag ? {dragFeedback:Number(drag.value)/100} : {}),
                 ...(typeof d.idleBreath === 'boolean' && breath.checked !== initialBreath ? {idleBreath:breath.checked} : {}),
+                ...(typeof d.shellPhysics === 'boolean' && shellMaster.checked !== initialShellPhysics ? {shellPhysics:shellMaster.checked} : {}),
                 ...(typeof d.breathingScale === 'boolean' && scaleBreath.checked !== initialScaleBreath ? {breathingScale:scaleBreath.checked} : {}),
+                ...(typeof d.cartoonExtras === 'boolean' && cartoonSwitch.checked !== initialCartoonExtras ? {cartoonExtras:cartoonSwitch.checked} : {}),
                 ...(clickReaction !== d.clickReaction ? {clickReaction} : {}),
                 ...(placement && placement !== d.placement ? {placement} : {}),
                 ...(placement && (snapSwitch.checked !== initialSnap || sideSnapSwitch.checked !== initialSideSnap)
@@ -1852,6 +1942,7 @@ export default {
                 ...(placement && JSON.stringify(currentRandomVal()) !== initialRandomStr ? { randomBehavior: currentRandomVal() } : {}),
                 ...(typeof d.allowFlip === 'boolean' && flip.checked !== initialFlip ? {allowFlip:flip.checked} : {}),
                 ...(typeof d.groundShadow === 'boolean' && shadowSwitch.checked !== initialShadow ? {groundShadow:shadowSwitch.checked} : {}),
+                ...(typeof d.kitParticles === 'boolean' && kitParticlesSwitch.checked !== initialKitParticles ? {kitParticles:kitParticlesSwitch.checked} : {}),
                 ...(d.tunable !== false && style.value !== initialStyle ? {style:style.value} : {}),
                 ...(framing?.changed() ? {crop:framing.value()} : {}),
                 ...(updatedGaze && (updatedGaze.enabled !== initialGaze.enabled || updatedGaze.speed !== initialGaze.speed)

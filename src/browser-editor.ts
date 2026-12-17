@@ -42,6 +42,7 @@ export interface BrowserDraft {
   bindings: unknown[];
   wardrobe: unknown[];
   disabledWords?: string[];
+  idleDisabledWords?: string[];
   clickPool?: string[];
   grabReaction?: { mode: string; word?: string; pool: string[] };
   touchParts?: unknown[];
@@ -65,7 +66,7 @@ interface EditorOptions {
   draft?: BrowserDraft;
   setDraft?(draft?: BrowserDraft): void;
   keepAlive(): void;
-  save(bindings: unknown[], wardrobe: unknown[], disabledWords?: string[], clickPool?: string[], grabReaction?: BrowserDraft['grabReaction'], touchParts?: unknown[], presets?: unknown[]): Promise<unknown>;
+  save(bindings: unknown[], wardrobe: unknown[], disabledWords?: string[], clickPool?: string[], grabReaction?: BrowserDraft['grabReaction'], touchParts?: unknown[], presets?: unknown[], idleDisabledWords?: string[]): Promise<unknown>;
   skipImages(): Promise<unknown>;
   progress?(): { stage: string | null };
   close(): Promise<void>;
@@ -159,7 +160,7 @@ export async function serveBrowserEditor(opts: EditorOptions): Promise<BrowserEd
     && value.length <= 40 && value.every(word => typeof word === 'string' && word.length <= 32);
   const isDraft = (value: BrowserDraft | null | undefined): value is BrowserDraft =>
     Array.isArray(value?.bindings) && Array.isArray(value?.wardrobe)
-    && isWordList(value.disabledWords) && isWordList(value.clickPool)
+    && isWordList(value.disabledWords) && isWordList(value.idleDisabledWords) && isWordList(value.clickPool)
     && (value.grabReaction === undefined || value.grabReaction != null
       && ['native','fixed','random'].includes(value.grabReaction.mode)
       && (value.grabReaction.word === undefined || typeof value.grabReaction.word === 'string' && value.grabReaction.word.length <= 32)
@@ -330,14 +331,15 @@ export async function serveBrowserEditor(opts: EditorOptions): Promise<BrowserEd
       if (closing || owner !== current || !current.stream) return expired(res);
       const id = body?.id;
       if (!isDraft(body) || typeof id !== 'string' || !/^[a-f0-9-]{36}$/i.test(id)) throw Error('编辑内容无效');
-      const value = {
+      const value: BrowserDraft = {
         bindings: body.bindings,
         wardrobe: body.wardrobe,
         disabledWords: body.disabledWords,
         clickPool: body.clickPool,
         grabReaction: body.grabReaction,
-        touchParts: body.touchParts,
-        presets: body.presets,
+        ...(body.touchParts !== undefined ? { touchParts: body.touchParts } : {}),
+        ...(body.presets !== undefined ? { presets: body.presets } : {}),
+        ...(body.idleDisabledWords !== undefined ? { idleDisabledWords: body.idleDisabledWords } : {}),
       };
       const digest = createHash('sha256').update(JSON.stringify(value)).digest('hex');
       const previous = receipt ?? saving;
@@ -349,7 +351,7 @@ export async function serveBrowserEditor(opts: EditorOptions): Promise<BrowserEd
         return;
       }
       stage(value);
-      const promise = Promise.resolve().then(() => opts.save(value.bindings, value.wardrobe, value.disabledWords, value.clickPool, value.grabReaction, value.touchParts, value.presets));
+      const promise = Promise.resolve().then(() => opts.save(value.bindings, value.wardrobe, value.disabledWords, value.clickPool, value.grabReaction, value.touchParts, value.presets, value.idleDisabledWords));
       saving = { id, digest, promise };
       try {
         const result = await promise;

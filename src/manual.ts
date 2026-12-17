@@ -132,11 +132,19 @@ export function resolveTouchParts(value: unknown, bindings: {word:string}[], cat
   return normalizeTouchParts(value, allowedWords);
 }
 
-export async function writeNativePack(root:string,catalog:any,bindings:any[],preview=false,groups:any[]=[],disabledWords?:string[],clickPool?:unknown,grabReaction?:unknown,touchParts?:unknown,presets?:unknown) {
+export async function writeNativePack(root:string,catalog:any,bindings:any[],preview=false,groups:any[]=[],disabledWords?:string[],clickPool?:unknown,grabReaction?:unknown,touchParts?:unknown,presets?:unknown,idleDisabledWords?:string[]) {
   const config=nativeConfig(catalog,bindings,{includeAll:preview});
   const manifestFile=join(root,'figure.json'),manifest=parseFigureJson(await readFile(manifestFile,'utf8'));
   const previousLibrary=await readFile(join(root,LIBRARY),'utf8').then(s=>JSON.parse(s)).catch(()=>({}));
   const disabled = new Set(preview ? [] : validateDisabledWords(disabledWords ?? previousLibrary.disabledWords ?? []));
+  const rawIdleDisabled = idleDisabledWords !== undefined
+    ? idleDisabledWords
+    : (disabledWords === undefined ? previousLibrary.idleDisabledWords : undefined);
+  const idleDisabled = rawIdleDisabled !== undefined
+    ? (preview ? undefined : validateDisabledWords(rawIdleDisabled))
+    : undefined;
+  const hasDistinctIdle = idleDisabled !== undefined && JSON.stringify(idleDisabled) !== JSON.stringify([...disabled].sort());
+  const savedIdle = hasDistinctIdle ? { idleDisabledWords: idleDisabled } : {};
   const pool = preview ? [] : resolveClickPool(clickPool === undefined ? previousLibrary.clickPool ?? [] : clickPool, bindings);
   const grab = preview ? undefined : resolveGrabReaction(grabReaction === undefined ? previousLibrary.grabReaction : grabReaction, catalog, bindings);
   const savedGrab = grab && (grab.mode !== 'native' || grab.word || grab.pool.length) ? {grabReaction:grab} : {};
@@ -144,7 +152,7 @@ export async function writeNativePack(root:string,catalog:any,bindings:any[],pre
     ? normalizeTouchParts(touchParts ?? previousLibrary.touchParts ?? [])
     : resolveTouchParts(touchParts === undefined ? previousLibrary.touchParts ?? [] : touchParts, bindings, catalog, previousLibrary.touchParts ?? []);
   const savedParts = parts.length ? { touchParts: parts } : {};
-  const native = { ...config, ...savedGrab, ...(disabled.size ? { disabledWords: [...disabled] } : {}), ...(pool.length ? { clickPool: pool } : {}), ...savedParts };
+  const native = { ...config, ...savedGrab, ...(disabled.size ? { disabledWords: [...disabled] } : {}), ...savedIdle, ...(pool.length ? { clickPool: pool } : {}), ...savedParts };
   const previousGroups:any[]=previousLibrary.wardrobe||[];
   const previousAxes=new Set(previousGroups.map(g=>g.id));
   const reservedAxes=new Set([BODY_CROP_AXIS,EMOTION_EFFECT_AXIS,FIGURE_THEME_AXIS]);
@@ -232,6 +240,7 @@ export async function writeNativePack(root:string,catalog:any,bindings:any[],pre
       version:1,catalog,bindings,wardrobe:wardrobe.groups,
       ...(resolvedPresets.length ? { wardrobePresets: resolvedPresets } : {}),
       ...(disabled.size ? { disabledWords:[...disabled], hiddenVocab } : {}),
+      ...savedIdle,
       ...(pool.length ? { clickPool:pool } : {}), ...savedGrab, ...savedParts,
     }));
   }
@@ -247,7 +256,7 @@ export class ManualSessions {
   private cancelled=new Set<string>();
   private createRenderer:(pack:string,workbench:string)=>PreviewWorker;
   constructor(root:string,workbench:string,createRenderer=(pack:string,bench:string):PreviewWorker=>new StaticPreviewRenderer(pack,bench)){this.root=root;this.workbench=workbench;this.createRenderer=createRenderer;}
-  async open(pack:string,catalog:any,bindings:any[]=[],source?:any,buildId?:string,requestedToken?:string,groups:any[]=[],resolution?:unknown,disabledWords:string[]=[],clickPool:unknown=[],grabReaction?:unknown,touchParts:unknown=[],presets:unknown=[]){
+  async open(pack:string,catalog:any,bindings:any[]=[],source?:any,buildId?:string,requestedToken?:string,groups:any[]=[],resolution?:unknown,disabledWords:string[]=[],clickPool:unknown=[],grabReaction?:unknown,touchParts:unknown=[],presets:unknown=[],idleDisabledWords?:string[]){
     const fixed=fixedWardrobeGroups(groups),wardrobeNeedsSave=groups.some(g=>g.options.length)&&JSON.stringify(fixed)!==JSON.stringify(groups);groups=fixed;
     await this.prune();
     if(this.sessions.size>=3)throw Error('请先关闭已有动作编辑窗口');
@@ -279,7 +288,7 @@ export class ManualSessions {
       return {
         token,buildId,previewSize:previewSize(resolution),wardrobe:groups,wardrobeNeedsSave,
         presets:resolveWardrobePresets(presets,groups),
-        title:catalog.model.title,fingerprint:catalog.fingerprint,bindings,disabledWords,
+        title:catalog.model.title,fingerprint:catalog.fingerprint,bindings,disabledWords,...(idleDisabledWords!==undefined?{idleDisabledWords}:{}),
         clickPool:resolveClickPool(clickPool,bindings),genericWords:GENERIC_WORDS,
         grabReaction:resolveGrabReaction(grabReaction,catalog,bindings),
         hitAreas:catalog.hitAreas||[],touchParts:resolveTouchParts(touchParts,bindings,catalog),

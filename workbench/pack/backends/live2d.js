@@ -39,8 +39,9 @@ import {bodyCropForScheme,normalizeBodyCrop} from './crop-config.js';
 import {createCropMask,cropPose,interpolateCrop} from './body-crop.js';
 import {normalizeGazeConfig} from './gaze-config.js';
 import {FACES, KIT_EXPRESSIONS} from './pet-body.js';
+import {KIT_MOTIONS} from './pet-body.js';
 import {createGrabReaction,createPokeHandler,normalizeClickReaction,normalizePartBox,normalizePartId,normalizeTouchParts} from './click-reaction.js';
-import {createManagedFigureBody, DRAG_FEEDBACK_BASE, nextHandlingBlend, normalizeDragFeedback, normalizeGroundShadow, normalizeIdleThrottle, normalizePlacement, normalizeRandomBehavior, normalizeSnapEdges, normalizeSnapPose, normalizeWindowSnap} from './figure-body.js';
+import {createManagedFigureBody, DRAG_FEEDBACK_BASE, normalizeCartoonExtras, normalizeDragFeedback, normalizeGroundShadow, normalizeIdleThrottle, normalizePlacement, normalizeRandomBehavior, normalizeShellPhysics, normalizeSnapEdges, normalizeSnapPose, normalizeWindowSnap} from './figure-body.js';
 
 const SVGNS = 'http://www.w3.org/2000/svg';
 const XHTML = 'http://www.w3.org/1999/xhtml';
@@ -520,7 +521,8 @@ export async function createLive2DBody(base, opts, entry) {
   wardrobe.configure(profile.wardrobe);wardrobe.scheme(initialScheme);
   let previewState = null;
   let clickExpression = false;
-  let handlingBlend = 0, bodyStepTime = 0;
+  const shellPhysicsEnabled = normalizeShellPhysics(profile.shellPhysics);
+  const cartoonExtrasEnabled = normalizeCartoonExtras(profile.cartoonExtras, false);
   const dragFeedback = normalizeDragFeedback(profile.dragFeedback);
   const handlingStrength = DRAG_FEEDBACK_BASE * dragFeedback;
   const nativeParams = new Set(), nativeParts = new Map();
@@ -666,9 +668,11 @@ export async function createLive2DBody(base, opts, entry) {
     }
 
     // 3) 眼睛：形状 + 眨眼 + 困意（乘在表情之上，闭眼笑也能眨）
+    const hasDedicatedSmile = Boolean(native?.hasExpression(frame.face) || roles.has('eyeSmile'));
     const eyeShape = eye => {
-      if (eye?.shape === 'down' || eye?.shape === 'up') return 0;
-      return eye?.shape === 'lid' ? clamp((eye.ry ?? 12) / 16, 0, 1) : 1;
+      if (eye?.shape === 'down') return 0;
+      if (eye?.shape === 'up') return hasDedicatedSmile ? 1 : 0;
+      return eye?.shape === 'lid' ? (native?.hasExpression(frame.face) ? 1 : clamp((eye.ry ?? 12) / 16, 0, 1)) : 1;
     };
     const eye = neutralPose ? null : face.eyes?.[0];
     const close = neutralPose ? 1 : 1 - clamp(frame.blink ?? 0, 0, 1);
@@ -708,9 +712,10 @@ export async function createLive2DBody(base, opts, entry) {
     // Kit sends degrees. Convert them to the normalized model input before blending.
     const tilt = neutralPose ? 0 : (frame.tilt ?? 0) / (bongoInput ? 1 : 30);
     const lean = neutralPose ? 0 : (frame.lean ?? 0) / (bongoInput ? 1 : 20);
-    const followGain = 1 + (handlingStrength - 1) * handlingBlend;
+    const hBlend = shellPhysicsEnabled ? clamp(frame.handlingBlend ?? 0, 0, 1) : 0;
+    const followGain = 1 + (handlingStrength - 1) * hBlend;
     const follow = value => clamp(clamp(value, -1, 1) * followGain, -1, 1);
-    const headLimit = layer?.emotion || bongoInput ? 1 : .75 + (.44 * dragFeedback - .75) * handlingBlend;
+    const headLimit = layer?.emotion || bongoInput ? 1 : .75 + (.44 * dragFeedback - .75) * hBlend;
     const head = value => clamp(value, -headLimit, headLimit);
     const ax = engine?.angleX ?? 0;
     const ay = engine?.angleY ?? 0;
@@ -795,13 +800,18 @@ export async function createLive2DBody(base, opts, entry) {
     const now = doc.defaultView.performance.now();
     if (now - resolutionCheckedAt < 250 || !fo.isConnected) return true;
     resolutionCheckedAt = now;
-    const pixels = capturePixels ?? displayPixels(fo.getScreenCTM?.(),fo.getBoundingClientRect(),BOX);
+    const stageScale = Number(host.bounds?.()?.S);
+    const staticPixels = Number.isFinite(stageScale) && stageScale > 0
+      ? BOX * stageScale
+      : displayPixels(fo.getScreenCTM?.(), fo.getBoundingClientRect(), BOX);
+    const pixels = capturePixels ?? staticPixels;
     const dpr = capturePixels ? 1 : doc.defaultView.devicePixelRatio || 1;
     const desired = unlimitedPreview ? Math.max(pixels,HIGH_PREVIEW_PX / dpr) : pixels;
     const plan = resolutionPlan(desired,dpr,renderPolicy,limits);
     if (plan.warning) showRenderNotice(plan.warning);
     const size = Math.min(plan.size,allocationCeiling), previous = canvas.width;
     if (size === previous) { shrinkTarget = 0; return true; }
+    if (!capturePixels && size > previous && previous > 0 && desired * dpr < previous + 20) return true;
     if (size < previous) {
       if (size > previous * .65) return true;
       if (shrinkTarget !== size) { shrinkTarget = size; shrinkAt = now; return true; }
@@ -1215,19 +1225,21 @@ export async function createLive2DBody(base, opts, entry) {
       : (scheme || '').split('-').find(id => Object.hasOwn(effectPicks, id));
     return effectPicks[pick] ?? emotionConfig.default;
   }
-  let emotionEffects, initialEmotionTrigger, kitSvg;
+  const nativeParticlesAllowed = profile.kitParticles !== false;
+  const isCustomEffectStyle = (s) => Boolean(s && s !== 'native' && s !== 'none');
+  const isNativeParticlesActive = () => emotionStyle === 'native' && nativeParticlesAllowed;
+  let emotionEffects, initialEmotionTrigger, animationOnlyActive = false;
   let emotionStyle = effectForScheme(initialScheme);
-  let emotionEffectsEnabled = emotionStyle !== 'native';
+  let emotionEffectsEnabled = isCustomEffectStyle(emotionStyle);
   function setEmotionEffectsEnabled(enabled) {
     emotionEffectsEnabled = enabled;
-    kitSvg?.classList.toggle('figure-custom-effects', enabled);
   }
   function selectEmotionStyle(style) {
     if (style === emotionStyle) return;
     emotionEffects?.dispose();
     emotionEffects = initialEmotionTrigger = undefined;
     emotionStyle = style;
-    setEmotionEffectsEnabled(style !== 'native');
+    setEmotionEffectsEnabled(isCustomEffectStyle(style));
   }
   function triggerEmotionEffect(word) {
     if (!emotionEffectsEnabled) return;
@@ -1283,10 +1295,14 @@ export async function createLive2DBody(base, opts, entry) {
   const fixedFacing = !bongoInput && profile.allowFlip === false;
   const figure = {
     directionalFrames: fixedFacing,
-    ...(!bongoInput && { groupTilt(mode, tilt, lean) {
-      handlingBlend = nextHandlingBlend(mode, handlingBlend, bodyStepTime);
-      return (tilt + lean) * (1 + (handlingStrength - 1) * handlingBlend);
-    } }),
+    get particles() { return isNativeParticlesActive() && !animationOnlyActive; },
+    get suppressShellBreath() { return animationOnlyActive; },
+    shadowSupport() {
+      if (bongoArt?.hasBackground) return { hide: true };
+      if (!silhouette) return null;
+      const support = cropDisplay ?? silhouette;
+      return { width: support.width, footX: support.footX, bottomY: currentExtent()[3] };
+    },
     get extent() { return currentExtent(); },
     get hits() { return currentHits(); },
     get anchors() { return currentAnchors(); },
@@ -1346,6 +1362,7 @@ export async function createLive2DBody(base, opts, entry) {
      */
     __cover() {
       if (!texturesReady) return null;
+      settleWardrobe();
       if (bongoArt) {
         if (!renderNeutralPose()) return null;
         return { png: canvasPng(512), png128: canvasPng(128) };
@@ -1386,6 +1403,32 @@ export async function createLive2DBody(base, opts, entry) {
       if (fo.parentNode !== petG) petG.appendChild(fo);
       bodyMode = frame.mode;
       if (!texturesReady || renderFailure) return;
+      // Measure baseline BEFORE rendering the live pose so neutral T-pose never leaks to screen (F2 fix)
+      if (!wardrobeBaseline && extentFrames < 30 && ++extentFrames >= 3) {
+        let m = null;
+        const selected = wardrobe.state();
+        const changed = hasWardrobePick();
+        try {
+          if (changed) wardrobe.select({});
+          m = !extent && fitState.autoFit !== false ? autoFitExtent() : measureNeutralExtent();
+        } catch (e) {
+          console.warn('[l2d] 量取景失败', e);
+        } finally {
+          if (changed) wardrobe.select(selected);
+        }
+        if (m) {
+          extent = profile.extent ?? m;
+          measuredExtent = m;
+          wardrobeBaseline = { fit: fitCopy(), extent: m, silhouette };
+          cropDirty = true;
+          updateCrop();
+          if (changed) wardrobeLayoutDirty = true;
+          console.info('[l2d] extent', JSON.stringify(m));
+          console.info('[l2d] fit', JSON.stringify(fitState));
+        } else if (extentFrames === 3) {
+          console.info('[l2d] extent 没量到（画面全透明？）');
+        }
+      }
       settleWardrobe();
 
       if (fixedFacing && (figure.kitFacing ?? frame.facing) < 0 && frame.look) {
@@ -1410,11 +1453,14 @@ export async function createLive2DBody(base, opts, entry) {
       const motionTracks = nativeValues.filter(value => value.nativeOnly && (value.target==='PartOpacity' ? partIndex : paramIndex).has(value.id));
       const plannedIds = new Set(layer?.tracks.map(track => track.id));
       const animationOnly = motionTracks.length > 0 || Boolean(previewState?.raw);
-      petG.parentElement?.classList.toggle('figure-motion-only', animationOnly);
+      animationOnlyActive = animationOnly;
       if (animationOnly) {
         initialEmotionTrigger = undefined;
-        if (emotionEffects) { emotionEffects.dispose(); emotionEffects = undefined; }
-      } else drawEmotionEffects(petG, frame);
+        emotionEffects?.setVisible?.(false);
+      } else {
+        emotionEffects?.setVisible?.(true);
+        drawEmotionEffects(petG, frame);
+      }
 
       model._model.loadParameters();
       resetNativeBase();
@@ -1468,33 +1514,6 @@ export async function createLive2DBody(base, opts, entry) {
         native: native?.state() ?? null,
         nativeOnly: motionTracks.length > 0,
       };
-
-      // 贴图就绪后的第 3 帧量一次可见范围（等姿势稳定，别量到眨眼/动作的瞬间）
-      if (!wardrobeBaseline && extentFrames < 30 && ++extentFrames >= 3) {
-        let m = null;
-        const selected = wardrobe.state();
-        const changed = hasWardrobePick();
-        try {
-          if (changed) wardrobe.select({});
-          m = !extent && fitState.autoFit !== false ? autoFitExtent() : measureNeutralExtent();
-        } catch (e) {
-          console.warn('[l2d] 量取景失败', e);
-        } finally {
-          if (changed) wardrobe.select(selected);
-        }
-        if (m) {
-          extent = profile.extent ?? m;
-          measuredExtent = m;
-          wardrobeBaseline = { fit: fitCopy(), extent: m, silhouette };
-          cropDirty = true;
-          updateCrop();
-          if (changed) wardrobeLayoutDirty = true;
-          console.info('[l2d] extent', JSON.stringify(m));
-          console.info('[l2d] fit', JSON.stringify(fitState));
-        } else if (extentFrames === 3) {
-          console.info('[l2d] extent 没量到（画面全透明？）');
-        }
-      }
       if (crop.mode === 'upper' && !measuredExtent && extentFrames < 30) fo.setAttribute('visibility', 'hidden');
       else fo.removeAttribute('visibility');
       bodyMask.apply(petG, cropDisplay);
@@ -1544,8 +1563,13 @@ export async function createLive2DBody(base, opts, entry) {
   globalThis.__l2dPreviewReady=()=>texturesReady&&!!extent&&!renderFailure;
   globalThis.__l2dExpr = figure.__expr;
 
-  const motionWords = new Set((profile.native?.bindings ?? []).filter(binding =>
-    profile.native.resources.find(resource => resource.id === binding.resource)?.kind === 'motion').map(binding => binding.word));
+  const motionWords = new Set([
+    ...(entry.motions ?? []).map(m => m.id),
+    ...(profile.native?.bindings ?? []).filter(binding =>
+      profile.native.resources.find(resource => resource.id === binding.resource)?.kind === 'motion').map(binding => binding.word),
+  ]);
+  const expressionWords = new Set((profile.native?.bindings ?? []).filter(binding =>
+    profile.native.resources.find(resource => resource.id === binding.resource)?.kind === 'expression').map(binding => binding.word));
   const grabReaction = opts.preview ? null : createGrabReaction(profile.native?.grabReaction,
     word => KIT_EXPRESSIONS.includes(word) && !motionWords.has(word));
   const bodyHost = bongoInput ? { ...host, start: { ...host.start, facing: 1 } }
@@ -1553,9 +1577,6 @@ export async function createLive2DBody(base, opts, entry) {
       grabReaction.event(kind, detail);
       host.emit?.(kind, detail);
     } } : host;
-  // The kit mounts its stage-coordinate particles after the transformed art group.
-  const hideNativeEffects = 'svg.kit.figure-custom-effects > ellipse.shadow + g + g,'
-    + 'svg.kit.figure-motion-only > ellipse.shadow + g + g{display:none}';
   let savedActions;
   let performanceModule;
   if (!opts.preview && !profile.bongo) {
@@ -1670,44 +1691,70 @@ export async function createLive2DBody(base, opts, entry) {
     }
     return undefined;
   }
-  const bodyOptions = { figure, words, css: 'foreignObject{pointer-events:none}' + hideNativeEffects };
+  const disabledWords = new Set(opts.preview ? [] : profile.native?.disabledWords ?? []);
+  const idleDisabledWords = new Set(opts.preview ? [] : (Array.isArray(profile.native?.idleDisabledWords) ? profile.native.idleDisabledWords : (profile.native?.disabledWords ?? [])));
+  const motionKind = bongoInput || profile.motion?.kind === 'stand' || placementMode === 'pin' ? 'stand' : 'roam';
+  const lockFrontFacing = Boolean(SIMPLE && motionKind === 'stand' && (bongoInput || (!fixedFacing && profile.facing !== 'mirror')));
+
+  const handleWordTriggered = (word) => {
+    native?.trigger(word);
+    triggerEmotionEffect(word);
+    const action = savedActions?.get(word);
+    if (action) performancePlayback?.playSaved(action);
+  };
+
+  const bodyOptions = { figure, words, css: 'foreignObject{pointer-events:none}' };
   const body = createManagedFigureBody(bodyHost, bodyOptions, {
     fixedFacing,
+    shellPhysics: bongoInput ? true : shellPhysicsEnabled,
     breathingScale: bongoInput || profile.breathingScale !== false,
     dragFeedback: bongoInput ? undefined : dragFeedback,
+    cartoonExtras: bongoInput ? false : cartoonExtrasEnabled,
     groundShadow: groundShadowEnabled,
-    kitParticles: !emotionEffectsEnabled,
+    kitParticles: isNativeParticlesActive(),
     placement: placementMode,
     windowSnap: windowSnapEnabled,
     snapEdges: snapEdgesConfig,
     snapPose: snapPoseWord,
+    standMode: SIMPLE && motionKind === 'stand',
+    lockFrontFacing,
+    nativeMotions: [...motionWords, ...(savedActions ? savedActions.keys() : [])],
+    nativeExpressions: [...expressionWords],
+    disabledWords: [...disabledWords],
+    idleDisabledWords: [...idleDisabledWords],
+    randomBehavior: opts.preview ? { mode: 'off', intervalSec: 30 } : randomBehaviorConfig,
+    onWordTrigger: handleWordTriggered,
   });
-  const doLocalWord = body.do.bind(body);
+
+  const allPackWords = new Set([...KIT_EXPRESSIONS, ...KIT_MOTIONS, ...Object.keys(words)]);
   const configuredPool = profile.native?.clickPool;
-  const clickPool = Array.isArray(configuredPool) ? configuredPool.filter(word => body.words.includes(word)) : [];
-  const disabledWords = new Set(opts.preview ? [] : profile.native?.disabledWords ?? []);
-  if (disabledWords.size) {
-    body.words = body.words.filter(word => !disabledWords.has(word));
-    body.do = word => !disabledWords.has(word) && doLocalWord(word);
-  }
-  kitSvg = host.root.querySelector('svg.kit');
+  const clickPool = Array.isArray(configuredPool) ? configuredPool.filter(word => allPackWords.has(word)) : [];
   setEmotionEffectsEnabled(emotionEffectsEnabled);
-  if (customGaze) {
+
+  let idleQuietSec = 0, idleThrottleAccum = 0;
+  const wakeFromIdleThrottle = () => { idleQuietSec = 0; idleThrottleAccum = 0; };
+  {
     const pointerBase = body.pointer.bind(body);
     body.pointer = (type, point) => {
-      if (type === 'move' || type === 'down') pointerInside = true;
-      else if (type === 'leave' && !body.layout().pressing) pointerInside = false;
+      if (type === 'move' || type === 'down' || type === 'up') wakeFromIdleThrottle();
+      if (customGaze) {
+        if (type === 'move' || type === 'down') pointerInside = true;
+        else if (type === 'leave' && !body.layout().pressing) pointerInside = false;
+      }
+      if (grabReaction && type === 'cancel') grabReaction.release();
       return pointerBase(type, point);
     };
-    const setBase = body.set.bind(body);
-    body.set = (state) => {
-      if (typeof state?.listening === 'boolean') listening = state.listening;
-      if (typeof state?.still === 'boolean') still = state.still;
-      return setBase(state);
-    };
+    if (customGaze) {
+      const setBase = body.set.bind(body);
+      body.set = (state) => {
+        if (typeof state?.listening === 'boolean') listening = state.listening;
+        if (typeof state?.still === 'boolean') still = state.still;
+        return setBase(state);
+      };
+    }
   }
   const cueBase = body.cue.bind(body);
-  body.cue = (kind) => { cueBase(kind); triggerEmotionEffect(kind); };
+  body.cue = (kind) => { wakeFromIdleThrottle(); cueBase(kind); triggerEmotionEffect(kind); };
   if (!opts.preview) {
     const clickMode = normalizeClickReaction(profile.clickReaction);
     if (clickMode !== 'native' || clickPool.length || configuredTouchParts.length) {
@@ -1721,22 +1768,15 @@ export async function createLive2DBody(base, opts, entry) {
         },
         nativePoke() {
           clickExpression = false;
-          const faces = ['happy', 'wink', 'surprised', 'love', 'angry'].filter(w => body.words.includes(w));
-          if (faces.length) doLocalWord(faces[Math.floor(Math.random() * faces.length)]);
+          const faces = ['happy', 'wink', 'surprised', 'love', 'angry'].filter(w => !disabledWords.has(w) && !idleDisabledWords.has(w));
+          if (faces.length) body.doManual(faces[Math.floor(Math.random() * faces.length)]);
         },
         play(word) {
           clickExpression = false;
-          return finishWord(word, doLocalWord(word));
+          return body.doManual(word);
         },
       });
     }
-  }
-  if (grabReaction) {
-    const pointer = body.pointer.bind(body);
-    body.pointer = (type, point) => {
-      if (type === 'cancel') grabReaction.release();
-      return pointer(type, point);
-    };
   }
   if (!opts.preview) voicePlayback = createFigureVoicePlayback(doc, resolveAsset);
   if (performanceModule) {
@@ -1749,82 +1789,25 @@ export async function createLive2DBody(base, opts, entry) {
       ]);
       performancePlayback=createPerformancePlayback({asset:resolveAsset,model:model._model,paramIndex,protectedIds,disabledWords,host,position:()=>body.layout()});
       const move = body.move?.bind(body), stop = body.stopWalk?.bind(body);
-      body.move=(args,id)=>performancePlayback.direct(args,id) || (move?.(args,id) ?? false);
+      body.move=(args,id)=>{ wakeFromIdleThrottle(); return performancePlayback.direct(args,id) || (move?.(args,id) ?? false); };
       body.stopWalk=id=>performancePlayback.cancel(id) || stop?.(id);
-      if (savedActions.size) {
-        const doWord = body.do.bind(body);
-        body.do = word => {
-          const accepted = doWord(word);
-          const action = savedActions.get(word);
-          return accepted && action ? performancePlayback.playSaved(action) : accepted;
-        };
-      }
     } catch (error) { console.warn('[l2d] Figure performance unavailable', error); }
   }
-  const shadow = host.root.querySelector('svg.kit > ellipse.shadow');
-  let fittedShadow;
-  function drawShadow() {
-    if (!groundShadowEnabled) {
-      if (shadow) shadow.style.display = 'none';
-      if (fittedShadow) { fittedShadow.remove(); fittedShadow = undefined; }
-      return;
-    }
-    if (!shadow || !silhouette || bongoArt?.hasBackground) return;
-    if (!fittedShadow) {
-      fittedShadow = shadow.cloneNode(false);
-      shadow.before(fittedShadow);
-      // The kit can cache its values. Never feed our fitted radii back into it.
-      shadow.setAttribute('visibility', 'hidden');
-    }
-    const support = cropDisplay ?? silhouette;
-    const rx = Number(shadow.getAttribute('rx'));
-    const ry = Number(shadow.getAttribute('ry'));
-    const widthScale = clamp(support.width / 164, .16, 1.4);
-    let cx = Number(shadow.getAttribute('cx'));
-    if (bodyMode !== 'air' && bodyMode !== 'drag') {
-      const transform = fo.parentNode?.getCTM?.();
-      if (transform && Number.isFinite(transform.a) && Number.isFinite(transform.c)) {
-        cx += transform.a * (support.footX - BOX / 2) + transform.c * (currentExtent()[3] - BOX);
-      }
-    }
-    fittedShadow.setAttribute('cx', String(cx));
-    fittedShadow.setAttribute('rx', String(rx * widthScale));
-    fittedShadow.setAttribute('ry', String(1 + (ry - 1) * widthScale));
-    for (const name of ['cy', 'opacity']) fittedShadow.setAttribute(name, shadow.getAttribute(name) ?? '0');
-  }
-  let idleQuietSec = 0, idleThrottleAccum = 0;
-  let randomIdleTimer = randomBehaviorConfig.intervalSec * (0.85 + Math.random() * 0.3);
-  const wakeFromIdleThrottle = () => { idleQuietSec = 0; idleThrottleAccum = 0; };
-  {
-    const ptrPrev = body.pointer.bind(body);
-    body.pointer = (type, p) => {
-      if (type === 'move' || type === 'down' || type === 'up') wakeFromIdleThrottle();
-      return ptrPrev(type, p);
-    };
-  }
+
   const step = body.step.bind(body);
   body.step = (dt, draw = true) => {
     if (!renderFailure) {
       const delta = Number.isFinite(dt) && dt > 0 ? dt : 0;
+      if (texturesReady) performancePlayback?.poll();
       const l = body.layout?.();
-      if (l?.moving || l?.busy || l?.pressing) wakeFromIdleThrottle();
+      const activeAudioOrPerf = Boolean(
+        voicePlayback?.level?.() != null
+        || (body.talkLevel ?? 0) > 0.01
+        || performancePlayback?.isActive?.()
+        || native?.isActive?.()
+      );
+      if (l?.moving || l?.busy || l?.pressing || activeAudioOrPerf) wakeFromIdleThrottle();
       else idleQuietSec += delta;
-
-      if (!opts.preview && randomBehaviorConfig.mode !== 'off' && l?.mode === 'idle' && !l?.busy && !l?.pressing) {
-        randomIdleTimer -= delta;
-        if (randomIdleTimer <= 0) {
-          randomIdleTimer = randomBehaviorConfig.intervalSec * (0.85 + Math.random() * 0.3);
-          const pool = body.words.filter((w) => {
-            if (w === 'neutral' || w === 'stand' || w === 'walk' || w === 'run' || w === 'sleep' || w === 'sit' || w === 'dizzy') return false;
-            const isFace = KIT_EXPRESSIONS.includes(w) || words[w]?.expression;
-            const isMot = !isFace;
-            if (randomBehaviorConfig.mode === 'expressions') return isFace;
-            if (randomBehaviorConfig.mode === 'motions') return isMot;
-            return true;
-          });
-          if (pool.length) body.do(pool[Math.floor(Math.random() * pool.length)]);
-        }
-      }
 
       let effectiveDraw = draw;
       if (draw && idleThrottleEnabled && !opts.preview && idleQuietSec >= 45) {
@@ -1835,25 +1818,21 @@ export async function createLive2DBody(base, opts, entry) {
         idleThrottleAccum = 0;
       }
 
-      if (effectiveDraw && texturesReady) performancePlayback?.poll();
-      bodyStepTime = delta;
       elapsedBetweenDraws = Math.min(0.1, elapsedBetweenDraws + delta);
-      if (texturesReady && effectiveDraw) settleWardrobe();
       updateCrop(delta);
       step(dt, effectiveDraw);
     }
     if (renderFailure) {
       // Coo switches to its built-in figure when a running body reports an error.
       if (!opts.preview) throw Error(renderFailure);
-      return;
     }
-    if (draw) drawShadow();
   };
   body.setScheme = async (id) => {
+    wakeFromIdleThrottle();
     const scheme = resolveScheme(id);
     selectEmotionStyle(effectForScheme(scheme));
+    body.configure({ kitParticles: isNativeParticlesActive() });
     changeWardrobe(() => wardrobe.scheme(scheme));
-    if (texturesReady) settleWardrobe();
     setCrop(schemeCrop(scheme));
   };
   const layoutBase = body.layout.bind(body);
@@ -1865,15 +1844,6 @@ export async function createLive2DBody(base, opts, entry) {
   };
   globalThis.__l2dWardrobe=()=>wardrobe.state();
   if(opts.preview)globalThis.__l2dWardrobeValues=()=>wardrobe.inspect();
-  function finishWord(word, accepted) {
-    if (accepted !== false) {
-      native?.trigger(word);
-      triggerEmotionEffect(word);
-    }
-    return accepted;
-  }
-  const doBase = body.do.bind(body);
-  body.do = word => finishWord(word, doBase(word));
   if (native) {
     globalThis.__l2dNativeSample = (id, time, word, generic = false, size = 384, overlays = [], nativeOnly = false) => {
       if (!texturesReady) return null;
@@ -1916,22 +1886,25 @@ export async function createLive2DBody(base, opts, entry) {
         selected.push({...binding,word:word || 'neutral',resource,...(motion&&raw?{nativeOnly:true}:{})});
       }
       native=createNativeActions({...profile.native,bindings:selected});
+      const previewMotions = selected.filter(b => profile.native?.resources?.find(r => r.id === b.resource)?.kind === 'motion').map(b => b.word);
+      const previewExprs = selected.filter(b => profile.native?.resources?.find(r => r.id === b.resource)?.kind === 'expression').map(b => b.word);
+      body.configure({ nativeMotions: previewMotions, nativeExpressions: previewExprs });
       if (interaction === 'grab') {
-        body.do('neutral');
+        body.doManual('neutral');
         return;
       }
       if (interaction === 'click') {
-        if (body.layout().mode === 'sit') body.do('stand');
+        if (body.layout().mode === 'sit') body.doManual('stand');
         const motion = profile.native?.resources?.find(item=>item.id===resource && item.kind==='motion');
         if (motion && !words[word]) {
           words[word]={motion:{seconds:motion.seconds || 1}};
-          try { body.do(word); } finally { delete words[word]; }
+          try { body.doManual(word); } finally { delete words[word]; }
           return;
         }
       }
-      body.do(word || 'neutral');
+      body.doManual(word || 'neutral');
     },
-    stop(){previewState=null;native=createNativeActions({...profile.native,bindings:[]});body.do?.('neutral');},
+    stop(){previewState=null;native=createNativeActions({...profile.native,bindings:[]});body.configure({nativeMotions:[],nativeExpressions:[]});body.doManual('neutral');},
     hitAreas(){
       const dMap = drawableIndexMap();
       return modelHitAreas.map(area => {
@@ -2066,31 +2039,12 @@ export async function createLive2DBody(base, opts, entry) {
     const png=globalThis.__l2dNativeSample(sample.resource||'__neutral__',sample.time,sample.word,false,size,sample.overlays||[],sample.nativeOnly);
     return {png,fit:fitCopy(),picks:wardrobe.state(),values:wardrobe.inspect()};
   };
-  const motionKind = bongoInput || profile.motion?.kind === 'stand' || placementMode === 'pin' ? 'stand' : 'roam';
-  if (SIMPLE && motionKind === 'stand') {
-    // 站定：无论 Coo / 预览传什么 roam，都强制 off；正面立绘也不镜像。
-    const setBase = body.set.bind(body);
-    body.set = (s) => setBase({ ...(s || {}), roam: 'off' });
-    try { setBase({ roam: 'off' }); } catch { /* ignore */ }
-    if (bongoInput || (!fixedFacing && profile.facing !== 'mirror')) {
-      const placeBase = body.place.bind(body);
-      body.place = (x, facing, y) => placeBase(x, 1, y);
-      try { placeBase(body.layout?.().x ?? 0, 1); } catch { /* ignore */ }
-      if (bongoInput) {
-        bongo.connectBongoBody(body, bongoInput, words, word => native?.trigger(word) ?? false);
-        return body;
-      }
-      const stepBase = body.step.bind(body);
-      body.step = (dt, draw) => {
-        try {
-          const l = body.layout?.();
-          if (l?.mode === 'idle' && !l.pressing && !l.busy && l.facing !== 1) body.place(l.x, 1, l.y);
-        } catch { /* ignore */ }
-        stepBase(dt, draw);
-      };
+  if (SIMPLE && motionKind === 'stand' && lockFrontFacing) {
+    try { body.place(body.layout?.().x ?? 0, 1, body.layout?.().y); } catch { /* ignore */ }
+    if (bongoInput) {
+      bongo.connectBongoBody(body, bongoInput, words, word => native?.trigger(word) ?? false);
+      return body;
     }
   }
-  // roam：不拦截 set，也不驱动 place。让 kit 自己的 decide 跑
-  // look / walk / run / jump / sit / expr，和旧版一致。
   return body;
 }

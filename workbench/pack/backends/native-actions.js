@@ -138,6 +138,7 @@ export function createNativeActions(config,{warn=console.warn, suppressedIdlePar
  }
  return {
   trigger,
+  isActive:()=>Boolean(active||outgoing),
   hasExpression:word=>get(word)?.resource.kind==='expression',
   failed:failures,
   resources:()=>[...resources.keys()],

@@ -1,10 +1,33 @@
-const FIGURE_UI_VERSION = "4.4.1";
+const FIGURE_UI_VERSION = "4.4.3";
 const EMOTION_EFFECTS = Object.freeze(['native', 'kaomoji', 'orb', 'flow', 'bubbles', 'softglow']);
 const EMOTION_EFFECT_SIZES = Object.freeze(['small', 'medium', 'large']);
+const NO_NATIVE_EFFECT_TOKEN = 'no-native';
 
 function normalizeEmotionEffects(value) {
-  const selected = new Set(Array.isArray(value) ? value : typeof value === 'string' ? value.split(',').map(style=>style.trim()) : []);
-  return EMOTION_EFFECTS.filter(style => style === 'native' || selected.has(style));
+  if (Array.isArray(value)) {
+    const set = new Set(value.map((s) => String(s ?? '').trim()).filter(Boolean));
+    if (set.size === 1 && set.has('none')) return ['none'];
+    const picked = EMOTION_EFFECTS.filter((style) => set.has(style));
+    return picked.length ? picked : ['none'];
+  }
+  if (typeof value === 'string') {
+    const tokens = new Set(value.split(',').map((style) => style.trim()).filter(Boolean));
+    if (!tokens.size) return ['native'];
+    const omitNative = tokens.has(NO_NATIVE_EFFECT_TOKEN) || tokens.has('!native') || tokens.has('none');
+    const picked = EMOTION_EFFECTS.filter((style) => (style === 'native' ? (!omitNative || tokens.has('native')) : tokens.has(style)));
+    return picked.length ? picked : ['none'];
+  }
+  return ['native'];
+}
+
+function serializeEmotionEffects(styles) {
+  const list = normalizeEmotionEffects(styles);
+  if (list.length === 1 && list[0] === 'none') return 'none';
+  if (list.includes('native')) {
+    const extras = list.filter((style) => style !== 'native');
+    return extras.join(',') || 'native';
+  }
+  return [NO_NATIVE_EFFECT_TOKEN, ...list].join(',');
 }
 
 function normalizeEmotionEffectSize(value) {
@@ -24,39 +47,48 @@ const emotionEffectNames = {
 
 function setEmotionEffectAxis(manifest, value) {
   const styles = normalizeEmotionEffects(value);
-  const options = styles.map(style => {
+  const activeStyles = styles.filter((style) => style !== 'none');
+  const hasCustomEffect = activeStyles.some((style) => style !== 'native');
+  const options = activeStyles.map((style) => {
     const [zh, en] = emotionEffectNames[style];
     return { id: 'figurefx' + style, name: { zh, en }, thumb: EMOTION_EFFECT_THUMBS + '/' + style + '.png' };
   });
   const axis = { id: EMOTION_EFFECT_AXIS, name: { zh: '情绪特效', en: 'Emotion effects' }, options };
   const axes = manifest.axes ??= [];
-  const index = axes.findIndex(item => item.id === axis.id);
+  const index = axes.findIndex((item) => item.id === axis.id);
   const previous = axes[index]?.options;
-  const ownAxis = previous?.length && previous.every(option => EMOTION_EFFECTS.some(style => option.id === 'figurefx' + style));
-  if (styles.length === 1) {
+  const ownAxis = previous?.length && previous.every((option) => EMOTION_EFFECTS.some((style) => option.id === 'figurefx' + style));
+
+  if (activeStyles.length <= 1) {
     if (index !== -1 && !ownAxis) return;
-    if (ownAxis) axes.splice(index,1);
+    if (ownAxis) axes.splice(index, 1);
     for (const preset of manifest.presets ?? []) if (preset.pick) delete preset.pick[axis.id];
-    if (manifest.effects?.reach === EMOTION_EFFECT_REACH) {
+    if (hasCustomEffect) {
+      manifest.effects = { ...manifest.effects, reach: Math.max(manifest.effects?.reach || 0, EMOTION_EFFECT_REACH) };
+    } else if (manifest.effects?.reach === EMOTION_EFFECT_REACH) {
       delete manifest.effects.reach;
       if (!Object.keys(manifest.effects).length) delete manifest.effects;
     }
     return;
   }
+
   if (index !== -1 && !ownAxis) throw Error('情绪特效栏位与已有装扮分组重复');
   if (index === -1) axes.push(axis);
   else axes[index] = axis;
+  const defaultOptionId = 'figurefx' + activeStyles[0];
   for (const preset of manifest.presets ?? []) {
-    preset.pick = {...preset.pick,[axis.id]:'figurefxnative'};
+    preset.pick = { ...preset.pick, [axis.id]: defaultOptionId };
   }
   manifest.effects = { ...manifest.effects, reach: Math.max(manifest.effects?.reach || 0, EMOTION_EFFECT_REACH) };
 }
 
 function emotionStyleModule(value, size, manifest) {
   const styleList = normalizeEmotionEffects(value);
-  const picks = Object.fromEntries(styleList.map(key => ['figurefx' + key, key]));
-  const presets = Object.fromEntries((manifest.presets ?? []).map(preset => [preset.id, preset.pick?.[EMOTION_EFFECT_AXIS]]));
-  return `export default "native";\nexport const emotionEffectSize = ${JSON.stringify(normalizeEmotionEffectSize(size))};\n`
+  const defaultStyle = styleList[0] || 'native';
+  const activeStyles = styleList.filter((key) => key !== 'none');
+  const picks = Object.fromEntries(activeStyles.map((key) => ['figurefx' + key, key]));
+  const presets = Object.fromEntries((manifest.presets ?? []).map((preset) => [preset.id, preset.pick?.[EMOTION_EFFECT_AXIS]]));
+  return `export default ${JSON.stringify(defaultStyle)};\nexport const emotionEffectSize = ${JSON.stringify(normalizeEmotionEffectSize(size))};\n`
     + `export const hasNamedPresets = ${Boolean(manifest.presets?.length)};\n`
     + `export const emotionEffectPicks = ${JSON.stringify(picks)};\nexport const emotionEffectPresets = ${JSON.stringify(presets)};\n`;
 }
@@ -707,7 +739,7 @@ async function openBindingEditor(ctx,method,args,onSaved,onClosed) {
   let closed=false,saving=false,saveSequence=0,skippingImages=false,dirty=false,data,bindings=[],word='happy',resource=null,rawMode=!!studio,serial=0,previewTimer,sampleSet=0,discardPrompt=null,leaseTimer,sessionValid=true,previewDialog=null;
   let saveStage=-1,saveProgressTimer;
   let connected=true;
-  let disabledWords = new Set(), clickPool = new Set();
+  let disabledWords = new Set(), idleDisabledWords = new Set(), wordSubMemory = new Map(), clickPool = new Set();
   let grabReaction = {mode:'native',pool:[]};
   let touchParts = [];
   let presets = [];
@@ -821,6 +853,8 @@ async function openBindingEditor(ctx,method,args,onSaved,onClosed) {
   }
   const changed=()=>{
     const disabled=[...disabledWords].sort();
+    const idleDisabled=[...idleDisabledWords].sort();
+    const baseIdle=[...(data.idleDisabledWords??data.disabledWords??[])].sort();
     const playable = new Set(playableWords()), expressions = new Set(playableWords(true));
     clickPool=new Set([...clickPool].filter(w=>playable.has(w)));
     grabReaction={mode:grabReaction.mode,
@@ -846,8 +880,10 @@ async function openBindingEditor(ctx,method,args,onSaved,onClosed) {
     const baselineParts = manualTouchParts((data.touchParts || []).map(p => ({ ...p, pool: [...(p.pool || [])].sort() })), playable);
     const pool=[...clickPool].sort();
     const savedGrab=data.grabReaction??{mode:'native',pool:[]};
+    const hasIdleDiff=JSON.stringify(idleDisabled)!==JSON.stringify(disabled)||data.idleDisabledWords!==undefined;
     dirty=signature(bindings)!==signature(data.bindings||[])||JSON.stringify(groups)!==JSON.stringify(data.wardrobe||[])
       ||JSON.stringify(disabled)!==JSON.stringify([...(data.disabledWords||[])].sort())
+      ||JSON.stringify(idleDisabled)!==JSON.stringify(baseIdle)
       ||JSON.stringify(pool)!==JSON.stringify([...(data.clickPool||[])].sort())
       ||JSON.stringify(grabReaction)!==JSON.stringify(savedGrab)
       ||JSON.stringify(serializedParts)!==JSON.stringify(baselineParts)
@@ -856,6 +892,7 @@ async function openBindingEditor(ctx,method,args,onSaved,onClosed) {
       bindings,wardrobe:groups,disabledWords:disabled,clickPool:pool,grabReaction,
       ...(serializedParts.length||baselineParts.length?{touchParts:serializedParts}:{}),
       ...(presets.length||baselinePresets.length?{presets}:{}),
+      ...(hasIdleDiff?{idleDisabledWords:idleDisabled}:{}),
     }):null);
     syncControls();
   };
@@ -957,20 +994,118 @@ async function openBindingEditor(ctx,method,args,onSaved,onClosed) {
   const resourceCount=el('span','figure-resource-count');
   const resourceTitle=el('h2',null,t('原生资源','Native resources'));
   const previousPage=el('button','l2d-btn sm figure-page-arrow','↑'),nextPage=el('button','l2d-btn sm figure-page-arrow','↓');
-  const wordSwitch=el('button','l2d-btn sm figure-word-switch',t('允许 Coo 调用','Allow Coo to use'));
+  const wordGateWrap=el('div','figure-word-gate');
+  const wordSwitch=el('button','figure-word-switch');
   wordSwitch.type='button';
   wordSwitch.setAttribute('role','switch');
-  wordSwitch.title=t('保存并安装后生效，仍可在这里试播和修改绑定。','Applies after saving and installing. Preview and binding remain available here.');
-  wordSwitch.append(el('span','figure-word-switch-track'));
-  function syncWordSwitch(){
-    wordSwitch.hidden=page!=='actions'||!data;
-    wordSwitch.disabled=!canEdit();
-    wordSwitch.setAttribute('aria-checked',String(!disabledWords.has(word)));
+  wordSwitch.title=t('关闭后不再由 Coo 或桌面待机自动触发，仍可在「互动」页加入单击或触摸反应池','Blocks automatic triggers from Coo and desktop idle while keeping manual click/touch pools available');
+  wordSwitch.append(el('span','figure-word-switch-track'),el('span','figure-word-switch-label',t('自动触发','Auto trigger')));
+  const wordSubsGroup=el('div','figure-word-subs');
+  wordSubsGroup.setAttribute('role','group');
+  wordSubsGroup.setAttribute('aria-label',t('自动触发来源','Auto trigger sources'));
+  const subCooBtn=el('button','figure-word-sub',t('Coo 调用','Coo'));
+  subCooBtn.type='button';subCooBtn.dataset.wordSub='coo';subCooBtn.setAttribute('role','checkbox');
+  subCooBtn.title=t('允许 Coo 在对话回复与情绪表达中调用此词条','Allow Coo to invoke this word during replies');
+  const subIdleBtn=el('button','figure-word-sub',t('待机自发','Idle'));
+  subIdleBtn.type='button';subIdleBtn.dataset.wordSub='idle';subIdleBtn.setAttribute('role','checkbox');
+  subIdleBtn.title=t('允许桌面漫游、抚摸与定时闲置时自发抽中此词条','Allow desktop roam, petting and timed idle to pick this word');
+  wordSubsGroup.append(subCooBtn,subIdleBtn);
+  const batchIdleBtn=el('button','figure-word-batch');
+  batchIdleBtn.type='button';batchIdleBtn.dataset.wordBatch='idle';
+  const wordGateRight=el('div','figure-word-gate-actions');
+  wordGateRight.append(wordSubsGroup,batchIdleBtn);
+  wordGateWrap.append(wordSwitch,wordGateRight);
+
+  const allActionTargets=()=>[...(data?.words?.expressions||[]),...(data?.words?.motions||[])];
+  function getWordSubMem(w){
+    const cooOn=!disabledWords.has(w),idleOn=!idleDisabledWords.has(w);
+    if(cooOn||idleOn){
+      const cur={coo:cooOn,idle:idleOn};
+      wordSubMemory.set(w,cur);
+      return cur;
+    }
+    return wordSubMemory.get(w)||{coo:true,idle:true};
   }
+  function syncWordSwitch(){
+    const hide=page!=='actions'||!data;
+    wordGateWrap.hidden=hide;
+    wordSwitch.hidden=hide;
+    subCooBtn.hidden=hide;
+    subIdleBtn.hidden=hide;
+    batchIdleBtn.hidden=hide;
+    if(hide)return;
+    const cooOn=!disabledWords.has(word),idleOn=!idleDisabledWords.has(word);
+    const masterOn=cooOn||idleOn;
+    const mem=getWordSubMem(word);
+    const editable=canEdit();
+    wordGateWrap.classList.toggle('is-off',!masterOn);
+    wordSwitch.disabled=!editable;
+    wordSwitch.setAttribute('aria-checked',String(masterOn));
+    subCooBtn.disabled=!editable||!masterOn;
+    subIdleBtn.disabled=!editable||!masterOn;
+    subCooBtn.setAttribute('aria-checked',String(masterOn?cooOn:mem.coo));
+    subIdleBtn.setAttribute('aria-checked',String(masterOn?idleOn:mem.idle));
+    const targets=allActionTargets();
+    const anyIdleOn=targets.some(w=>!idleDisabledWords.has(w));
+    batchIdleBtn.disabled=!editable||!targets.length;
+    batchIdleBtn.textContent=anyIdleOn?t('全关待机','Mute all idle'):t('恢复待机','Restore idle');
+    batchIdleBtn.title=anyIdleOn
+      ? t('一键关闭全部词条的待机自发（保留 Coo 对话调用与手动互动池）','Disable idle auto-triggers for all words while keeping Coo replies and manual pools')
+      : t('恢复全部词条的待机自发权限','Re-enable idle auto-triggers for all words');
+  }
+  batchIdleBtn.onclick=()=>{
+    if(!canEdit()||discardPrompt||page!=='actions')return;
+    const targets=allActionTargets();
+    if(!targets.length)return;
+    const anyIdleOn=targets.some(w=>!idleDisabledWords.has(w));
+    for(const w of targets){
+      const cooOn=!disabledWords.has(w);
+      if(anyIdleOn){
+        idleDisabledWords.add(w);
+        wordSubMemory.set(w,cooOn?{coo:true,idle:false}:(wordSubMemory.get(w)||{coo:false,idle:true}));
+      }else{
+        idleDisabledWords.delete(w);
+        wordSubMemory.set(w,{coo:cooOn,idle:true});
+      }
+    }
+    changed();paintTargets();paintSummary();
+  };
   wordSwitch.onclick=()=>{
     if(!canEdit()||discardPrompt||page!=='actions')return;
-    if(disabledWords.has(word))disabledWords.delete(word);
-    else disabledWords.add(word);
+    const cooOn=!disabledWords.has(word),idleOn=!idleDisabledWords.has(word);
+    if(cooOn||idleOn){
+      wordSubMemory.set(word,{coo:cooOn,idle:idleOn});
+      disabledWords.add(word);
+      idleDisabledWords.add(word);
+    }else{
+      const mem=wordSubMemory.get(word)||{coo:true,idle:true};
+      if(mem.coo)disabledWords.delete(word);else disabledWords.add(word);
+      if(mem.idle)idleDisabledWords.delete(word);else idleDisabledWords.add(word);
+    }
+    changed();paintTargets();paintSummary();
+  };
+  subCooBtn.onclick=()=>{
+    if(!canEdit()||discardPrompt||page!=='actions')return;
+    const nextCoo=disabledWords.has(word),curIdle=!idleDisabledWords.has(word);
+    if(!nextCoo&&!curIdle){
+      wordSubMemory.set(word,{coo:true,idle:false});
+      disabledWords.add(word);idleDisabledWords.add(word);
+    }else{
+      if(nextCoo)disabledWords.delete(word);else disabledWords.add(word);
+      wordSubMemory.set(word,{coo:nextCoo,idle:curIdle});
+    }
+    changed();paintTargets();paintSummary();
+  };
+  subIdleBtn.onclick=()=>{
+    if(!canEdit()||discardPrompt||page!=='actions')return;
+    const curCoo=!disabledWords.has(word),nextIdle=idleDisabledWords.has(word);
+    if(!curCoo&&!nextIdle){
+      wordSubMemory.set(word,{coo:false,idle:true});
+      disabledWords.add(word);idleDisabledWords.add(word);
+    }else{
+      if(nextIdle)idleDisabledWords.delete(word);else idleDisabledWords.add(word);
+      wordSubMemory.set(word,{coo:curCoo,idle:nextIdle});
+    }
     changed();paintTargets();paintSummary();
   };
   let listResize;
@@ -997,8 +1132,9 @@ async function openBindingEditor(ctx,method,args,onSaved,onClosed) {
     list.addEventListener('scroll',updatePaging,{passive:true});
     if(win.ResizeObserver){listResize=new win.ResizeObserver(updatePaging);listResize.observe(list);}
     const library=el('div','figure-resource-head');
-    library.append(resourceTitle,resourceCount,wordSwitch,previousPage,nextPage);right.append(library);
-  }else right.append(wordSwitch);
+    library.append(resourceTitle,resourceCount,previousPage,nextPage);
+    right.append(library,wordGateWrap);
+  }else right.append(wordGateWrap);
   if(studio){
     for(const [mode,title] of grabChoices){
       const button=el('button','l2d-btn quiet sm',title);
@@ -1177,13 +1313,16 @@ async function openBindingEditor(ctx,method,args,onSaved,onClosed) {
           b.setAttribute('aria-pressed',String(w===word));
           const current=bindings.filter(item=>item.word===w);
           const saved=(data.bindings||[]).filter(item=>item.word===w);
-          const disabled=disabledWords.has(w);
-          const edited=signature(current)!==signature(saved)||disabled!==(data.disabledWords||[]).includes(w);
-          const status=disabled?t('已停用','Disabled'):edited?t('待保存','Unsaved')
-            : current.length?t('已绑定 '+(1+(current[0].overlays?.length||0))+' 项','Bound'):t('通用','Generic');
-          const targetState=el('small','figure-target-state'+(edited?' figure-draft-state':current.length&&!disabled?' is-bound':''),status);
-          b.classList.toggle('is-word-disabled',disabled);
-          if(disabled&&edited)b.setAttribute('aria-label',label(w)+' · '+status+' · '+t('待保存','Unsaved'));
+          const cooOff=disabledWords.has(w),idleOff=idleDisabledWords.has(w);
+          const fullyDisabled=cooOff&&idleOff;
+          const baseIdleList=data.idleDisabledWords??data.disabledWords??[];
+          const edited=signature(current)!==signature(saved)||cooOff!==(data.disabledWords||[]).includes(w)||idleOff!==baseIdleList.includes(w);
+          const gateTag=fullyDisabled?t('已停用','Disabled'):cooOff?t('仅待机','Idle only'):idleOff?t('仅 Coo','Coo only'):'';
+          const status=gateTag||(edited?t('待保存','Unsaved')
+            : current.length?t('已绑定 '+(1+(current[0].overlays?.length||0))+' 项','Bound'):t('通用','Generic'));
+          const targetState=el('small','figure-target-state'+(edited?' figure-draft-state':current.length&&!fullyDisabled?' is-bound':''),status);
+          b.classList.toggle('is-word-disabled',fullyDisabled);
+          if(fullyDisabled&&edited)b.setAttribute('aria-label',label(w)+' · '+status+' · '+t('待保存','Unsaved'));
           b.append(el('span','figure-target-name',label(w)),targetState);
           b.onclick=()=>{
             if(!canEdit()||discardPrompt)return;
@@ -1952,12 +2091,16 @@ async function openBindingEditor(ctx,method,args,onSaved,onClosed) {
     try{
       const playableSet=new Set(playableWords());
       const partsPayload=activeSavedTouchParts(playableSet);
+      const sortedDisabled=[...disabledWords].sort();
+      const sortedIdleDisabled=[...idleDisabledWords].sort();
       const hasPartsArg=partsPayload.length>0||(data.touchParts&&data.touchParts.length>0);
       const hasPresetsArg=presets.length>0||(data.presets&&data.presets.length>0);
+      const hasIdleArg=JSON.stringify(sortedIdleDisabled)!==JSON.stringify(sortedDisabled)||data.idleDisabledWords!==undefined;
       const saveArgs=[
-        data.token,structuredClone(bindings),structuredClone(groups),[...disabledWords].sort(),[...clickPool].sort(),grabReaction,
-        ...(hasPartsArg||hasPresetsArg?[partsPayload]:[]),
-        ...(hasPresetsArg?[structuredClone(presets)]:[]),
+        data.token,structuredClone(bindings),structuredClone(groups),sortedDisabled,[...clickPool].sort(),grabReaction,
+        ...(hasPartsArg||hasPresetsArg||hasIdleArg?[partsPayload]:[]),
+        ...(hasPresetsArg||hasIdleArg?[structuredClone(presets)]:[]),
+        ...(hasIdleArg?[sortedIdleDisabled]:[]),
       ];
       const request=ctx.invoke('manualSave',saveArgs);
       void pollSaveProgress(saveSequence);
@@ -1983,6 +2126,7 @@ async function openBindingEditor(ctx,method,args,onSaved,onClosed) {
     groups=structuredClone(data.draft?.wardrobe??data.wardrobe);
     presets=structuredClone(data.draft?.presets??data.presets??[]);
     disabledWords=new Set(data.draft?.disabledWords??data.disabledWords??[]);
+    idleDisabledWords=new Set(data.draft?.idleDisabledWords??data.idleDisabledWords??data.draft?.disabledWords??data.disabledWords??[]);
     clickPool=new Set(data.draft?.clickPool??data.clickPool??[]);
     grabReaction=structuredClone(data.draft?.grabReaction??data.grabReaction??{mode:'native',pool:[]});
     const rawSavedParts=structuredClone(data.draft?.touchParts??data.touchParts??[]);
@@ -3215,8 +3359,8 @@ const effectsGallery = {
     const heading = el('h3', null, t('随包特效', 'Included effects'));
     heading.id = 'l2d-effects-heading';
     intro.append(heading, el('p', null, t(
-      '勾选随包安装的特效，在 Coo 装扮里切换。',
-      'Choose which effects to include, then switch between them in Dress up.',
+      '勾选随包安装的特效，在 Coo 装扮里切换；全部取消勾选则不显示情绪粒子特效。',
+      'Choose which effects to include, or uncheck all to hide mood particle effects.',
     )));
     const sizes = el('fieldset', 'l2d-effect-sizes');
     const sizeChoices = el('div', 'l2d-effect-size-choices');
@@ -3256,7 +3400,7 @@ const effectsGallery = {
         selectedLabel.style.visibility = input.checked ? 'visible' : 'hidden';
       }
       for (const [size, input] of sizeOptions) input.checked = size === selected.size;
-      sizes.disabled = selected.styles.length === 1;
+      sizes.disabled = !selected.styles.some(style => style !== 'native' && style !== 'none');
       sizeHint.style.visibility = sizes.disabled ? 'visible' : 'hidden';
     }
     async function saveSelection() {
@@ -3268,7 +3412,7 @@ const effectsGallery = {
       try {
         const patch = {};
         if (!sameEffects(saved, choice)) {
-          patch['worlds.figure.emotionEffects'] = choice.styles.slice(1).join(',') || 'native';
+          patch['worlds.figure.emotionEffects'] = serializeEmotionEffects(choice.styles);
           patch['worlds.figure.emotionEffectSize'] = choice.size;
         }
         if (!sameThemes(saved, choice)) patch['worlds.figure.themePalettes'] = choice.themes.join(',');
@@ -3320,18 +3464,17 @@ const effectsGallery = {
     }
     for (const style of EMOTION_EFFECTS) {
       const [glyph, title, description] = copy[style];
-      const card = el('label', 'l2d-card l2d-effect-card' + (style === 'native' ? ' is-default' : ''));
-      const input = el('input', style === 'native' ? 'l2d-effect-radio' : 'l2d-effect-check');
+      const card = el('label', 'l2d-card l2d-effect-card');
+      const input = el('input', 'l2d-effect-check');
       input.type = 'checkbox';
       input.name = 'l2d-pet-effect';
       input.value = style;
-      input.disabled = style === 'native';
       input.setAttribute('aria-label', title);
       const symbol = el('span', 'l2d-effect-symbol', glyph);
       symbol.setAttribute('aria-hidden', 'true');
       const details = el('span', 'l2d-effect-details');
       const label = el('span', 'l2d-effect-label');
-      const selectedLabel = el('span', 'l2d-effect-selected', style === 'native' ? t('默认启用', 'On by default') : t('随包', 'Included'));
+      const selectedLabel = el('span', 'l2d-effect-selected', t('随包', 'Included'));
       selectedLabel.setAttribute('aria-hidden','true');
       label.append(el('strong', null, title), selectedLabel);
       const descriptionText = el('small', null, description);
@@ -3343,7 +3486,7 @@ const effectsGallery = {
       options.set(style, {card, input, selectedLabel});
       input.addEventListener('change', () => {
         if (inactive() || input.disabled) return;
-        const styles = selected.styles.filter(choice=>choice !== style);
+        const styles = selected.styles.filter(choice => choice !== 'none' && choice !== style);
         if (input.checked) styles.push(style);
         selected = {...selected, styles:normalizeEmotionEffects(styles)};
         paintSelection();
@@ -5990,6 +6133,12 @@ export default {
           gainWrap.hidden = d.tunable === false;
           motionControls.appendChild(gainWrap);
 
+          const shellMaster = el('input', 'l2d-switch');
+          shellMaster.id = 'l2d-edit-shell-physics';
+          shellMaster.type = 'checkbox';
+          shellMaster.setAttribute('role', 'switch');
+          shellMaster.checked = d.shellPhysics !== false;
+
           const drag = el('input', 'l2d-range');
           drag.id = 'l2d-edit-drag-feedback';
           drag.type = 'range';
@@ -5997,6 +6146,35 @@ export default {
           drag.max = '150';
           drag.step = '5';
           drag.value = String(Math.round((d.dragFeedback ?? 1) * 100));
+
+          const scaleBreath = el('input', 'l2d-switch');
+          scaleBreath.id = 'l2d-edit-breathing-scale';
+          scaleBreath.type = 'checkbox';
+          scaleBreath.setAttribute('role', 'switch');
+          scaleBreath.checked = d.breathingScale !== false;
+
+          const cartoonSwitch = el('input', 'l2d-switch');
+          cartoonSwitch.id = 'l2d-edit-cartoon-extras';
+          cartoonSwitch.type = 'checkbox';
+          cartoonSwitch.setAttribute('role', 'switch');
+          cartoonSwitch.checked = d.cartoonExtras === true;
+
+          const hasShellMaster = typeof d.shellPhysics === 'boolean';
+          const hasAnyShellSub = typeof d.dragFeedback === 'number' || typeof d.breathingScale === 'boolean' || typeof d.cartoonExtras === 'boolean';
+          const shellCard = el('div', hasShellMaster ? 'l2d-shell-card' : 'l2d-shell-plain');
+
+          if (hasShellMaster) {
+            const shellHead = el('div', 'l2d-shell-head');
+            const masterLabel = el('label', 'l2d-label-row l2d-shell-master-row');
+            const masterHint = el('p', 'l2d-hint', t('统一控制立绘容器的拖拽形变、呼吸起伏与果冻弹跳；关闭后外框保持刚性静止。', 'Controls container sway, breathing scale and bounce; keeps the outer frame rigid when off.'));
+            masterHint.id = 'l2d-shell-physics-hint';
+            shellMaster.setAttribute('aria-describedby', masterHint.id);
+            masterLabel.append(el('span', 'l2d-shell-title', t('启用外框物理动效', 'Outer shell physics')), shellMaster);
+            shellHead.append(masterLabel, masterHint);
+            shellCard.append(shellHead);
+          }
+
+          const shellBody = el('div', 'l2d-shell-body');
           if (typeof d.dragFeedback === 'number') {
             const dragField = el('div', 'l2d-field l2d-profile-drag');
             const row = el('div', 'l2d-label-row');
@@ -6004,7 +6182,7 @@ export default {
             label.htmlFor = drag.id;
             const reading = el('output', 'l2d-out');
             reading.setAttribute('for', drag.id);
-            const description = el('p', 'l2d-hint', t('调整拖起、移动和松手时的晃动与形变。100% 为默认。', 'Adjusts sway and deformation when picking up, dragging and releasing. The default is 100%.'));
+            const description = el('p', 'l2d-hint', t('调整拖起、移动和松手时的倾斜与形变幅度。0% 完全刚性，100% 为默认。', 'Adjusts tilt and deformation when picking up, dragging and releasing. 0% is rigid; 100% is default.'));
             description.id = 'l2d-drag-feedback-hint';
             drag.setAttribute('aria-describedby', description.id);
             const readDrag = () => {
@@ -6015,8 +6193,48 @@ export default {
             readDrag();
             row.append(label, reading);
             dragField.append(row, drag, description);
-            motionPane.prepend(dragField);
+            shellBody.append(dragField);
           }
+
+          if (typeof d.breathingScale === 'boolean') {
+            const scaleField = el('div', 'l2d-field');
+            const scaleLabel = el('label', 'l2d-label-row');
+            const scaleHint = el('p', 'l2d-hint', t('让整张立绘随呼吸轻微缩放，播放纯原生动画期间自动平滑退让。', 'Gently scales the outer frame with breathing and yields automatically during pure native clips.'));
+            scaleHint.id = 'l2d-breathing-scale-hint';
+            scaleBreath.setAttribute('aria-describedby', scaleHint.id);
+            scaleLabel.append(el('span', 'l2d-label', t('立绘呼吸缩放', 'Figure breathing scale')), scaleBreath);
+            scaleField.append(scaleLabel, scaleHint);
+            shellBody.append(scaleField);
+          }
+
+          if (typeof d.cartoonExtras === 'boolean') {
+            const cartoonField = el('div', 'l2d-field');
+            const cartoonLabel = el('label', 'l2d-label-row');
+            const cartoonHint = el('p', 'l2d-hint', t('切表情时的果冻弹跳，以及未绑定原生动作词时的外框摇摆代演（已绑原生资源自动让权）。', 'Expression bounce and cartoon sway fallback for unbound words (native bindings always take priority).'));
+            cartoonHint.id = 'l2d-cartoon-extras-hint';
+            cartoonSwitch.setAttribute('aria-describedby', cartoonHint.id);
+            cartoonLabel.append(el('span', 'l2d-label', t('卡通附加反应', 'Cartoon shell extras')), cartoonSwitch);
+            cartoonField.append(cartoonLabel, cartoonHint);
+            shellBody.append(cartoonField);
+          }
+
+          if (shellBody.childElementCount) shellCard.append(shellBody);
+          if (hasShellMaster || hasAnyShellSub) {
+            const shellSection = el('section', 'l2d-profile-section l2d-shell-section');
+            shellSection.append(shellCard);
+            motionPane.prepend(shellSection);
+          }
+
+          const syncShellSubControls = () => {
+            if (!hasShellMaster) return;
+            const on = shellMaster.checked;
+            shellCard.classList.toggle('is-off', !on);
+            scaleBreath.disabled = !on;
+            drag.disabled = !on;
+            cartoonSwitch.disabled = !on;
+          };
+          shellMaster.addEventListener('change', syncShellSubControls);
+          syncShellSubControls();
 
           const breathLabel = el('label', 'l2d-label-row');
           const breath = el('input', 'l2d-switch');
@@ -6026,27 +6244,12 @@ export default {
           breath.checked = d.idleBreath !== false;
           breathLabel.append(el('span', 'l2d-label', t('模型呼吸', 'Model breathing')), breath);
           if (typeof d.idleBreath === 'boolean') {
-            const breathHint = el('p', 'l2d-hint', t('控制模型本身的呼吸起伏。', 'Controls breathing within the model.'));
+            const breathHint = el('p', 'l2d-hint', t('控制模型内部自带呼吸参数的起伏。', 'Controls internal breathing parameters within the model.'));
             breathHint.id = 'l2d-idle-breath-hint';
             breath.setAttribute('aria-describedby', breathHint.id);
             const breathField = el('div', 'l2d-field');
             breathField.append(breathLabel, breathHint);
             appearanceControls.appendChild(breathField);
-          }
-
-          const scaleBreath = el('input', 'l2d-switch');
-          scaleBreath.type = 'checkbox';
-          scaleBreath.setAttribute('role', 'switch');
-          scaleBreath.checked = d.breathingScale !== false;
-          if (typeof d.breathingScale === 'boolean') {
-            const scaleField = el('div', 'l2d-field');
-            const scaleLabel = el('label', 'l2d-label-row');
-            const scaleHint = el('p', 'l2d-hint', t('让整张立绘按呼吸节奏轻微缩放。', 'Gently scales the entire figure as it breathes.'));
-            scaleHint.id = 'l2d-breathing-scale-hint';
-            scaleBreath.setAttribute('aria-describedby', scaleHint.id);
-            scaleLabel.append(el('span', 'l2d-label', t('立绘呼吸缩放', 'Figure breathing scale')), scaleBreath);
-            scaleField.append(scaleLabel, scaleHint);
-            appearanceControls.appendChild(scaleField);
           }
 
           const flipLabel = el('label', 'l2d-label-row');
@@ -6055,7 +6258,11 @@ export default {
           flip.setAttribute('role', 'switch');
           flip.checked = d.allowFlip !== false;
           flipLabel.append(el('span', 'l2d-label', t('允许左右翻面', 'Allow horizontal flipping')), flip);
-          if (typeof d.allowFlip === 'boolean') appearanceControls.appendChild(flipLabel);
+          if (typeof d.allowFlip === 'boolean') {
+            const flipField = el('div', 'l2d-field');
+            flipField.append(flipLabel, el('p', 'l2d-hint', t('桌面走动或贴靠右侧屏幕边缘时自动朝向对应方向。', 'Faces the walking direction or inward when docked on the right screen edge.')));
+            appearanceControls.appendChild(flipField);
+          }
 
           const shadowSwitch = el('input', 'l2d-switch');
           shadowSwitch.type = 'checkbox';
@@ -6071,7 +6278,27 @@ export default {
             shadowField.append(shadowLabel, shadowHint);
             appearanceControls.appendChild(shadowField);
           }
-          if (appearanceControls.childElementCount) appearancePane.append(appearanceControls);
+
+          const kitParticlesSwitch = el('input', 'l2d-switch');
+          kitParticlesSwitch.type = 'checkbox';
+          kitParticlesSwitch.id = 'l2d-edit-kit-particles';
+          kitParticlesSwitch.setAttribute('role', 'switch');
+          kitParticlesSwitch.checked = d.kitParticles !== false;
+          if (typeof d.kitParticles === 'boolean') {
+            const kpField = el('div', 'l2d-field');
+            const kpLabel = el('label', 'l2d-label-row');
+            const kpHint = el('p', 'l2d-hint', t('控制喜欢、难过、睡觉与跳舞时冒出的 Coo 原生爱心、眼泪、睡眠符号与音符。', 'Shows floating Coo hearts, tears, sleep Zs and musical notes on mood changes.'));
+            kpHint.id = 'l2d-kit-particles-hint';
+            kitParticlesSwitch.setAttribute('aria-describedby', kpHint.id);
+            kpLabel.append(el('span', 'l2d-label', t('显示原生情绪符号', 'Coo mood symbols')), kitParticlesSwitch);
+            kpField.append(kpLabel, kpHint);
+            appearanceControls.appendChild(kpField);
+          }
+          if (appearanceControls.childElementCount) {
+            const appearanceSection = el('section', 'l2d-profile-section');
+            appearanceSection.append(el('h4', 'l2d-profile-heading', t('立绘与舞台', 'Model & stage')), appearanceControls);
+            appearancePane.append(appearanceSection);
+          }
 
           let placement = d.placement === 'windows' ? 'floor' : d.placement;
           const snapSwitch = el('input', 'l2d-switch');
@@ -6178,10 +6405,14 @@ export default {
             throttleField.append(throttleRow, el('p', 'l2d-hint', t('静置超过 45 秒自动降至 15 FPS，交互首帧立即恢复 60 FPS。', 'Drops to 15 FPS after 45s quiet and wakes immediately on interaction.')));
 
             const randField = el('div', 'l2d-field');
-            randField.append(el('label', 'l2d-label', t('定时随机闲置行为', 'Timed random idle behavior')));
+            randomModeSelect.id = 'l2d-edit-random-mode';
+            const randLabel = el('label', 'l2d-label', t('定时随机闲置行为', 'Timed random idle behavior'));
+            randLabel.htmlFor = randomModeSelect.id;
             const randCtrl = el('div', 'l2d-inline-controls');
-            randCtrl.append(randomModeSelect, randomSecInput, el('span', 'l2d-hint', t('秒/次', 'sec')));
-            randField.append(randCtrl);
+            const randInterval = el('span', 'l2d-random-interval');
+            randInterval.append(randomSecInput, el('span', 'l2d-hint', t('秒/次', 'sec')));
+            randCtrl.append(randomModeSelect, randInterval);
+            randField.append(randLabel, randCtrl, el('p', 'l2d-hint', t('仅从动作工坊中开启「待机自发」的词条里抽取。', 'Picks only from words with Idle auto-trigger enabled in the Studio.')));
             idleSwitches.append(throttleField, randField);
             idleSec.append(idleSwitches);
             deferredIdleRuntimeSection = idleSec;
@@ -6283,14 +6514,14 @@ export default {
           }
 
           const currentRandomVal = () => ({ mode: randomModeSelect.value, intervalSec: Math.min(600, Math.max(5, Math.round(Number(randomSecInput.value) || 30))) });
-          const initialEdit = () => JSON.stringify([fields.name.value, fields.about.value, gain.value, drag.value, breath.checked, scaleBreath.checked, flip.checked, shadowSwitch.checked, placement, snapSwitch.checked, sideSnapSwitch.checked, snapPoseSelect.value, idleThrottleSwitch.checked, currentRandomVal(), clickReaction, style.value, framing?.value(), gazeValue?.()]);
+          const initialEdit = () => JSON.stringify([fields.name.value, fields.about.value, gain.value, drag.value, breath.checked, shellMaster.checked, scaleBreath.checked, cartoonSwitch.checked, flip.checked, shadowSwitch.checked, kitParticlesSwitch.checked, placement, snapSwitch.checked, sideSnapSwitch.checked, snapPoseSelect.value, idleThrottleSwitch.checked, currentRandomVal(), clickReaction, style.value, framing?.value(), gazeValue?.()]);
           const initialValues = initialEdit();
           const initialGaze = gazeValue?.();
           const initialName = fields.name.value;
           const initialAbout = fields.about.value;
           const initialGain = gain.value, initialDrag = drag.value;
-          const initialBreath = breath.checked, initialScaleBreath = scaleBreath.checked;
-          const initialFlip = flip.checked, initialShadow = shadowSwitch.checked, initialSnap = snapSwitch.checked, initialSideSnap = sideSnapSwitch.checked;
+          const initialBreath = breath.checked, initialShellPhysics = shellMaster.checked, initialScaleBreath = scaleBreath.checked, initialCartoonExtras = cartoonSwitch.checked;
+          const initialFlip = flip.checked, initialShadow = shadowSwitch.checked, initialKitParticles = kitParticlesSwitch.checked, initialSnap = snapSwitch.checked, initialSideSnap = sideSnapSwitch.checked;
           const initialSnapPose = snapPoseSelect.value, initialIdleThrottle = idleThrottleSwitch.checked, initialRandomStr = JSON.stringify(currentRandomVal()), initialStyle = style.value;
           editDirty = () => initialEdit() !== initialValues;
 
@@ -6396,7 +6627,9 @@ export default {
                 ...(d.tunable !== false && gain.value !== initialGain ? {bodyGain:Number(gain.value)} : {}),
                 ...(typeof d.dragFeedback === 'number' && drag.value !== initialDrag ? {dragFeedback:Number(drag.value)/100} : {}),
                 ...(typeof d.idleBreath === 'boolean' && breath.checked !== initialBreath ? {idleBreath:breath.checked} : {}),
+                ...(typeof d.shellPhysics === 'boolean' && shellMaster.checked !== initialShellPhysics ? {shellPhysics:shellMaster.checked} : {}),
                 ...(typeof d.breathingScale === 'boolean' && scaleBreath.checked !== initialScaleBreath ? {breathingScale:scaleBreath.checked} : {}),
+                ...(typeof d.cartoonExtras === 'boolean' && cartoonSwitch.checked !== initialCartoonExtras ? {cartoonExtras:cartoonSwitch.checked} : {}),
                 ...(clickReaction !== d.clickReaction ? {clickReaction} : {}),
                 ...(placement && placement !== d.placement ? {placement} : {}),
                 ...(placement && (snapSwitch.checked !== initialSnap || sideSnapSwitch.checked !== initialSideSnap)
@@ -6406,6 +6639,7 @@ export default {
                 ...(placement && JSON.stringify(currentRandomVal()) !== initialRandomStr ? { randomBehavior: currentRandomVal() } : {}),
                 ...(typeof d.allowFlip === 'boolean' && flip.checked !== initialFlip ? {allowFlip:flip.checked} : {}),
                 ...(typeof d.groundShadow === 'boolean' && shadowSwitch.checked !== initialShadow ? {groundShadow:shadowSwitch.checked} : {}),
+                ...(typeof d.kitParticles === 'boolean' && kitParticlesSwitch.checked !== initialKitParticles ? {kitParticles:kitParticlesSwitch.checked} : {}),
                 ...(d.tunable !== false && style.value !== initialStyle ? {style:style.value} : {}),
                 ...(framing?.changed() ? {crop:framing.value()} : {}),
                 ...(updatedGaze && (updatedGaze.enabled !== initialGaze.enabled || updatedGaze.speed !== initialGaze.speed)

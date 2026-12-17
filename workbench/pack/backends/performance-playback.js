@@ -186,6 +186,7 @@ export function createPerformancePlayback({ asset, model, paramIndex, protectedI
   }
   return {
     poll, frame, direct, cancel,
+    isActive: () => Boolean(active || waiting),
     playSaved(action) {
       return collect({ cues: action.cues, resources: action.resources, expiresAt: Date.now() + action.seconds * 1000 });
     },

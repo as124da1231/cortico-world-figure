@@ -38,6 +38,7 @@ export function createPetEmotionEffects({doc, parent, art, bounds, kaomojiBox, s
   if (art?.parentNode === parent) parent.insertBefore(marker, art);
   const media = doc.defaultView?.matchMedia?.('(prefers-reduced-motion: reduce)');
   let effects, geometry, pending;
+  let effectLayers = [], isVisible = true;
   let scheme = theme;
 
   return {
@@ -49,16 +50,19 @@ export function createPetEmotionEffects({doc, parent, art, bounds, kaomojiBox, s
       if (changed) geometry = [...visible];
       if (!effects || changed && style !== 'kaomoji') {
         effects?.dispose();
-        const layers = [];
+        effectLayers = [];
         const makeEffectNode = (tag, attrs, container) => {
           const node = make(tag, attrs, container);
-          if (container === parent) layers.push(node);
+          if (container === parent) {
+            if (!isVisible) node.style.display = 'none';
+            effectLayers.push(node);
+          }
           return node;
         };
-        effects = createEmotionEffects({make: wrapLayers ? makeEffectNode : make, parent, art: marker, media,
+        effects = createEmotionEffects({make: makeEffectNode, parent, art: marker, media,
           model: {visible: geometry, effectStyle: style, emotionIntensity: 'natural', kaomojiScale:scale,
             kaomojiBox: () => kaomojiBox?.(geometry) ?? {left:geometry[0],top:geometry[1],right:geometry[2],height:geometry[3]-geometry[1]}}});
-        scaleLayers(make, layers, geometry, style, scale);
+        if (wrapLayers) scaleLayers(make, effectLayers, geometry, style, scale);
         effects.setTheme?.(scheme);
       }
       if (pending !== undefined) {
@@ -71,9 +75,17 @@ export function createPetEmotionEffects({doc, parent, art, bounds, kaomojiBox, s
       scheme = value;
       effects?.setTheme?.(value);
     },
-    trigger(word) { pending = word; },
+    setVisible(visible) {
+      const next = Boolean(visible);
+      if (next === isVisible) return;
+      isVisible = next;
+      if (!next) pending = undefined;
+      for (const layer of effectLayers) layer.style.display = next ? '' : 'none';
+    },
+    trigger(word) { if (isVisible) pending = word; },
     dispose() {
       effects?.dispose();
+      effectLayers = [];
       marker.remove();
     },
   };

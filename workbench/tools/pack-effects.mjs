@@ -23,7 +23,8 @@ const variants = {
 /** The converter and the private install copy use the same selection and runtime. */
 export async function writePackEffects(runtime, pack, manifest, value, size) {
   const styles = normalizeEmotionEffects(value);
-  const selected = styles.filter(style=>style !== 'native');
+  const activeStyles = styles.filter(style=>style !== 'none');
+  const selected = activeStyles.filter(style=>style !== 'native');
   setEmotionEffectAxis(manifest,styles);
   const source = join(runtime,'backends','emotion-effects');
   const target = join(pack,'backends','emotion-effects');
@@ -50,10 +51,11 @@ export async function writePackEffects(runtime, pack, manifest, value, size) {
   await writeFile(join(pack,'backends','emotion-style.js'),emotionStyleModule(styles,size,manifest),'utf8');
 
   const thumbs = join(pack,EMOTION_EFFECT_THUMBS);
-  if (selected.length) await mkdir(thumbs,{recursive:true});
+  const needAxisThumbs = activeStyles.length > 1;
+  if (needAxisThumbs) await mkdir(thumbs,{recursive:true});
   for (const style of EMOTION_EFFECTS) {
     const file = style + '.png';
-    if (selected.length && styles.includes(style)) await copyFile(join(runtime,EMOTION_EFFECT_THUMBS,file),join(thumbs,file));
+    if (needAxisThumbs && activeStyles.includes(style)) await copyFile(join(runtime,EMOTION_EFFECT_THUMBS,file),join(thumbs,file));
     else await rm(join(thumbs,file),{force:true});
   }
 }

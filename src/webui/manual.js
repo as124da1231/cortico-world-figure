@@ -177,7 +177,7 @@ async function openBindingEditor(ctx,method,args,onSaved,onClosed) {
   let closed=false,saving=false,saveSequence=0,skippingImages=false,dirty=false,data,bindings=[],word='happy',resource=null,rawMode=!!studio,serial=0,previewTimer,sampleSet=0,discardPrompt=null,leaseTimer,sessionValid=true,previewDialog=null;
   let saveStage=-1,saveProgressTimer;
   let connected=true;
-  let disabledWords = new Set(), clickPool = new Set();
+  let disabledWords = new Set(), idleDisabledWords = new Set(), wordSubMemory = new Map(), clickPool = new Set();
   let grabReaction = {mode:'native',pool:[]};
   let touchParts = [];
   let presets = [];
@@ -291,6 +291,8 @@ async function openBindingEditor(ctx,method,args,onSaved,onClosed) {
   }
   const changed=()=>{
     const disabled=[...disabledWords].sort();
+    const idleDisabled=[...idleDisabledWords].sort();
+    const baseIdle=[...(data.idleDisabledWords??data.disabledWords??[])].sort();
     const playable = new Set(playableWords()), expressions = new Set(playableWords(true));
     clickPool=new Set([...clickPool].filter(w=>playable.has(w)));
     grabReaction={mode:grabReaction.mode,
@@ -316,8 +318,10 @@ async function openBindingEditor(ctx,method,args,onSaved,onClosed) {
     const baselineParts = manualTouchParts((data.touchParts || []).map(p => ({ ...p, pool: [...(p.pool || [])].sort() })), playable);
     const pool=[...clickPool].sort();
     const savedGrab=data.grabReaction??{mode:'native',pool:[]};
+    const hasIdleDiff=JSON.stringify(idleDisabled)!==JSON.stringify(disabled)||data.idleDisabledWords!==undefined;
     dirty=signature(bindings)!==signature(data.bindings||[])||JSON.stringify(groups)!==JSON.stringify(data.wardrobe||[])
       ||JSON.stringify(disabled)!==JSON.stringify([...(data.disabledWords||[])].sort())
+      ||JSON.stringify(idleDisabled)!==JSON.stringify(baseIdle)
       ||JSON.stringify(pool)!==JSON.stringify([...(data.clickPool||[])].sort())
       ||JSON.stringify(grabReaction)!==JSON.stringify(savedGrab)
       ||JSON.stringify(serializedParts)!==JSON.stringify(baselineParts)
@@ -326,6 +330,7 @@ async function openBindingEditor(ctx,method,args,onSaved,onClosed) {
       bindings,wardrobe:groups,disabledWords:disabled,clickPool:pool,grabReaction,
       ...(serializedParts.length||baselineParts.length?{touchParts:serializedParts}:{}),
       ...(presets.length||baselinePresets.length?{presets}:{}),
+      ...(hasIdleDiff?{idleDisabledWords:idleDisabled}:{}),
     }):null);
     syncControls();
   };
@@ -427,20 +432,118 @@ async function openBindingEditor(ctx,method,args,onSaved,onClosed) {
   const resourceCount=el('span','figure-resource-count');
   const resourceTitle=el('h2',null,t('原生资源','Native resources'));
   const previousPage=el('button','l2d-btn sm figure-page-arrow','↑'),nextPage=el('button','l2d-btn sm figure-page-arrow','↓');
-  const wordSwitch=el('button','l2d-btn sm figure-word-switch',t('允许 Coo 调用','Allow Coo to use'));
+  const wordGateWrap=el('div','figure-word-gate');
+  const wordSwitch=el('button','figure-word-switch');
   wordSwitch.type='button';
   wordSwitch.setAttribute('role','switch');
-  wordSwitch.title=t('保存并安装后生效，仍可在这里试播和修改绑定。','Applies after saving and installing. Preview and binding remain available here.');
-  wordSwitch.append(el('span','figure-word-switch-track'));
-  function syncWordSwitch(){
-    wordSwitch.hidden=page!=='actions'||!data;
-    wordSwitch.disabled=!canEdit();
-    wordSwitch.setAttribute('aria-checked',String(!disabledWords.has(word)));
+  wordSwitch.title=t('关闭后不再由 Coo 或桌面待机自动触发，仍可在「互动」页加入单击或触摸反应池','Blocks automatic triggers from Coo and desktop idle while keeping manual click/touch pools available');
+  wordSwitch.append(el('span','figure-word-switch-track'),el('span','figure-word-switch-label',t('自动触发','Auto trigger')));
+  const wordSubsGroup=el('div','figure-word-subs');
+  wordSubsGroup.setAttribute('role','group');
+  wordSubsGroup.setAttribute('aria-label',t('自动触发来源','Auto trigger sources'));
+  const subCooBtn=el('button','figure-word-sub',t('Coo 调用','Coo'));
+  subCooBtn.type='button';subCooBtn.dataset.wordSub='coo';subCooBtn.setAttribute('role','checkbox');
+  subCooBtn.title=t('允许 Coo 在对话回复与情绪表达中调用此词条','Allow Coo to invoke this word during replies');
+  const subIdleBtn=el('button','figure-word-sub',t('待机自发','Idle'));
+  subIdleBtn.type='button';subIdleBtn.dataset.wordSub='idle';subIdleBtn.setAttribute('role','checkbox');
+  subIdleBtn.title=t('允许桌面漫游、抚摸与定时闲置时自发抽中此词条','Allow desktop roam, petting and timed idle to pick this word');
+  wordSubsGroup.append(subCooBtn,subIdleBtn);
+  const batchIdleBtn=el('button','figure-word-batch');
+  batchIdleBtn.type='button';batchIdleBtn.dataset.wordBatch='idle';
+  const wordGateRight=el('div','figure-word-gate-actions');
+  wordGateRight.append(wordSubsGroup,batchIdleBtn);
+  wordGateWrap.append(wordSwitch,wordGateRight);
+
+  const allActionTargets=()=>[...(data?.words?.expressions||[]),...(data?.words?.motions||[])];
+  function getWordSubMem(w){
+    const cooOn=!disabledWords.has(w),idleOn=!idleDisabledWords.has(w);
+    if(cooOn||idleOn){
+      const cur={coo:cooOn,idle:idleOn};
+      wordSubMemory.set(w,cur);
+      return cur;
+    }
+    return wordSubMemory.get(w)||{coo:true,idle:true};
   }
+  function syncWordSwitch(){
+    const hide=page!=='actions'||!data;
+    wordGateWrap.hidden=hide;
+    wordSwitch.hidden=hide;
+    subCooBtn.hidden=hide;
+    subIdleBtn.hidden=hide;
+    batchIdleBtn.hidden=hide;
+    if(hide)return;
+    const cooOn=!disabledWords.has(word),idleOn=!idleDisabledWords.has(word);
+    const masterOn=cooOn||idleOn;
+    const mem=getWordSubMem(word);
+    const editable=canEdit();
+    wordGateWrap.classList.toggle('is-off',!masterOn);
+    wordSwitch.disabled=!editable;
+    wordSwitch.setAttribute('aria-checked',String(masterOn));
+    subCooBtn.disabled=!editable||!masterOn;
+    subIdleBtn.disabled=!editable||!masterOn;
+    subCooBtn.setAttribute('aria-checked',String(masterOn?cooOn:mem.coo));
+    subIdleBtn.setAttribute('aria-checked',String(masterOn?idleOn:mem.idle));
+    const targets=allActionTargets();
+    const anyIdleOn=targets.some(w=>!idleDisabledWords.has(w));
+    batchIdleBtn.disabled=!editable||!targets.length;
+    batchIdleBtn.textContent=anyIdleOn?t('全关待机','Mute all idle'):t('恢复待机','Restore idle');
+    batchIdleBtn.title=anyIdleOn
+      ? t('一键关闭全部词条的待机自发（保留 Coo 对话调用与手动互动池）','Disable idle auto-triggers for all words while keeping Coo replies and manual pools')
+      : t('恢复全部词条的待机自发权限','Re-enable idle auto-triggers for all words');
+  }
+  batchIdleBtn.onclick=()=>{
+    if(!canEdit()||discardPrompt||page!=='actions')return;
+    const targets=allActionTargets();
+    if(!targets.length)return;
+    const anyIdleOn=targets.some(w=>!idleDisabledWords.has(w));
+    for(const w of targets){
+      const cooOn=!disabledWords.has(w);
+      if(anyIdleOn){
+        idleDisabledWords.add(w);
+        wordSubMemory.set(w,cooOn?{coo:true,idle:false}:(wordSubMemory.get(w)||{coo:false,idle:true}));
+      }else{
+        idleDisabledWords.delete(w);
+        wordSubMemory.set(w,{coo:cooOn,idle:true});
+      }
+    }
+    changed();paintTargets();paintSummary();
+  };
   wordSwitch.onclick=()=>{
     if(!canEdit()||discardPrompt||page!=='actions')return;
-    if(disabledWords.has(word))disabledWords.delete(word);
-    else disabledWords.add(word);
+    const cooOn=!disabledWords.has(word),idleOn=!idleDisabledWords.has(word);
+    if(cooOn||idleOn){
+      wordSubMemory.set(word,{coo:cooOn,idle:idleOn});
+      disabledWords.add(word);
+      idleDisabledWords.add(word);
+    }else{
+      const mem=wordSubMemory.get(word)||{coo:true,idle:true};
+      if(mem.coo)disabledWords.delete(word);else disabledWords.add(word);
+      if(mem.idle)idleDisabledWords.delete(word);else idleDisabledWords.add(word);
+    }
+    changed();paintTargets();paintSummary();
+  };
+  subCooBtn.onclick=()=>{
+    if(!canEdit()||discardPrompt||page!=='actions')return;
+    const nextCoo=disabledWords.has(word),curIdle=!idleDisabledWords.has(word);
+    if(!nextCoo&&!curIdle){
+      wordSubMemory.set(word,{coo:true,idle:false});
+      disabledWords.add(word);idleDisabledWords.add(word);
+    }else{
+      if(nextCoo)disabledWords.delete(word);else disabledWords.add(word);
+      wordSubMemory.set(word,{coo:nextCoo,idle:curIdle});
+    }
+    changed();paintTargets();paintSummary();
+  };
+  subIdleBtn.onclick=()=>{
+    if(!canEdit()||discardPrompt||page!=='actions')return;
+    const curCoo=!disabledWords.has(word),nextIdle=idleDisabledWords.has(word);
+    if(!curCoo&&!nextIdle){
+      wordSubMemory.set(word,{coo:false,idle:true});
+      disabledWords.add(word);idleDisabledWords.add(word);
+    }else{
+      if(nextIdle)idleDisabledWords.delete(word);else idleDisabledWords.add(word);
+      wordSubMemory.set(word,{coo:curCoo,idle:nextIdle});
+    }
     changed();paintTargets();paintSummary();
   };
   let listResize;
@@ -467,8 +570,9 @@ async function openBindingEditor(ctx,method,args,onSaved,onClosed) {
     list.addEventListener('scroll',updatePaging,{passive:true});
     if(win.ResizeObserver){listResize=new win.ResizeObserver(updatePaging);listResize.observe(list);}
     const library=el('div','figure-resource-head');
-    library.append(resourceTitle,resourceCount,wordSwitch,previousPage,nextPage);right.append(library);
-  }else right.append(wordSwitch);
+    library.append(resourceTitle,resourceCount,previousPage,nextPage);
+    right.append(library,wordGateWrap);
+  }else right.append(wordGateWrap);
   if(studio){
     for(const [mode,title] of grabChoices){
       const button=el('button','l2d-btn quiet sm',title);
@@ -647,13 +751,16 @@ async function openBindingEditor(ctx,method,args,onSaved,onClosed) {
           b.setAttribute('aria-pressed',String(w===word));
           const current=bindings.filter(item=>item.word===w);
           const saved=(data.bindings||[]).filter(item=>item.word===w);
-          const disabled=disabledWords.has(w);
-          const edited=signature(current)!==signature(saved)||disabled!==(data.disabledWords||[]).includes(w);
-          const status=disabled?t('已停用','Disabled'):edited?t('待保存','Unsaved')
-            : current.length?t('已绑定 '+(1+(current[0].overlays?.length||0))+' 项','Bound'):t('通用','Generic');
-          const targetState=el('small','figure-target-state'+(edited?' figure-draft-state':current.length&&!disabled?' is-bound':''),status);
-          b.classList.toggle('is-word-disabled',disabled);
-          if(disabled&&edited)b.setAttribute('aria-label',label(w)+' · '+status+' · '+t('待保存','Unsaved'));
+          const cooOff=disabledWords.has(w),idleOff=idleDisabledWords.has(w);
+          const fullyDisabled=cooOff&&idleOff;
+          const baseIdleList=data.idleDisabledWords??data.disabledWords??[];
+          const edited=signature(current)!==signature(saved)||cooOff!==(data.disabledWords||[]).includes(w)||idleOff!==baseIdleList.includes(w);
+          const gateTag=fullyDisabled?t('已停用','Disabled'):cooOff?t('仅待机','Idle only'):idleOff?t('仅 Coo','Coo only'):'';
+          const status=gateTag||(edited?t('待保存','Unsaved')
+            : current.length?t('已绑定 '+(1+(current[0].overlays?.length||0))+' 项','Bound'):t('通用','Generic'));
+          const targetState=el('small','figure-target-state'+(edited?' figure-draft-state':current.length&&!fullyDisabled?' is-bound':''),status);
+          b.classList.toggle('is-word-disabled',fullyDisabled);
+          if(fullyDisabled&&edited)b.setAttribute('aria-label',label(w)+' · '+status+' · '+t('待保存','Unsaved'));
           b.append(el('span','figure-target-name',label(w)),targetState);
           b.onclick=()=>{
             if(!canEdit()||discardPrompt)return;
@@ -1422,12 +1529,16 @@ async function openBindingEditor(ctx,method,args,onSaved,onClosed) {
     try{
       const playableSet=new Set(playableWords());
       const partsPayload=activeSavedTouchParts(playableSet);
+      const sortedDisabled=[...disabledWords].sort();
+      const sortedIdleDisabled=[...idleDisabledWords].sort();
       const hasPartsArg=partsPayload.length>0||(data.touchParts&&data.touchParts.length>0);
       const hasPresetsArg=presets.length>0||(data.presets&&data.presets.length>0);
+      const hasIdleArg=JSON.stringify(sortedIdleDisabled)!==JSON.stringify(sortedDisabled)||data.idleDisabledWords!==undefined;
       const saveArgs=[
-        data.token,structuredClone(bindings),structuredClone(groups),[...disabledWords].sort(),[...clickPool].sort(),grabReaction,
-        ...(hasPartsArg||hasPresetsArg?[partsPayload]:[]),
-        ...(hasPresetsArg?[structuredClone(presets)]:[]),
+        data.token,structuredClone(bindings),structuredClone(groups),sortedDisabled,[...clickPool].sort(),grabReaction,
+        ...(hasPartsArg||hasPresetsArg||hasIdleArg?[partsPayload]:[]),
+        ...(hasPresetsArg||hasIdleArg?[structuredClone(presets)]:[]),
+        ...(hasIdleArg?[sortedIdleDisabled]:[]),
       ];
       const request=ctx.invoke('manualSave',saveArgs);
       void pollSaveProgress(saveSequence);
@@ -1453,6 +1564,7 @@ async function openBindingEditor(ctx,method,args,onSaved,onClosed) {
     groups=structuredClone(data.draft?.wardrobe??data.wardrobe);
     presets=structuredClone(data.draft?.presets??data.presets??[]);
     disabledWords=new Set(data.draft?.disabledWords??data.disabledWords??[]);
+    idleDisabledWords=new Set(data.draft?.idleDisabledWords??data.idleDisabledWords??data.draft?.disabledWords??data.disabledWords??[]);
     clickPool=new Set(data.draft?.clickPool??data.clickPool??[]);
     grabReaction=structuredClone(data.draft?.grabReaction??data.grabReaction??{mode:'native',pool:[]});
     const rawSavedParts=structuredClone(data.draft?.touchParts??data.touchParts??[]);

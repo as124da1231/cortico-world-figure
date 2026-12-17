@@ -66,9 +66,9 @@ test('v4.4.1 version sync, describe.json stability, unrequested feature purge & 
   const pkg = JSON.parse(await readFile(new URL('../package.json', import.meta.url), 'utf8'));
   const lock = JSON.parse(await readFile(new URL('../package-lock.json', import.meta.url), 'utf8'));
   const describe = JSON.parse(await readFile(new URL('../describe.json', import.meta.url), 'utf8'));
-  assert.equal(pkg.version, '4.4.1');
-  assert.equal(lock.version, '4.4.1');
-  assert.equal(PACK_RUNTIME_VERSION, '4.4.1');
+  assert.equal(pkg.version, '4.4.3');
+  assert.equal(lock.version, '4.4.3');
+  assert.equal(PACK_RUNTIME_VERSION, '4.4.3');
   assert.equal(describe.tools.length, 9, 'Bot tool count in describe.json must remain strictly 9');
   assert.equal(describe.events.length, 2, 'Event count in describe.json must remain strictly 2');
 
@@ -408,7 +408,7 @@ test('humanoid wardrobe presets + lossless runtime refresh on outdated & pre-fix
     sourceFormat: 'live2d',
   }));
   const scanRes = await scanInstalledFigurePacks(figuresDir, join(process.cwd(), 'workbench', 'pack'));
-  assert.equal(scanRes.currentVersion, '4.4.1');
+  assert.equal(scanRes.currentVersion, '4.4.3');
   assert.equal(scanRes.outdated.length, 1);
   const refreshed = await refreshInstalledFigurePacks(figuresDir, join(process.cwd(), 'workbench', 'pack'));
   assert.deepEqual(refreshed.updated, [manWithPresets.id]);
@@ -549,11 +549,11 @@ test('WebUI cards & BongoCat manager modal: single-row card buttons, zero export
     },
     async invoke(method, args) {
       calls.push({ method, args });
-      if (method === 'state') return { notice: { acknowledged: true, revision: 1 }, version: '4.4.1' };
+      if (method === 'state') return { notice: { acknowledged: true, revision: 1 }, version: '4.4.2' };
       if (method === 'core') return { ok: true, version: 'Cubism 5.3' };
       if (method === 'list') return { dir: '', figuresDir: 'E:/figures', builds, installed: { buildId: 'bongo-1' }, automation: { enabled: false, plans: [] } };
       if (method === 'settings') return { cover: true, clean: true, texture: 'original', quality: 'original', autoDelete: false, figuresDir: '' };
-      if (method === 'installedRuntimeStatus') return { outdated: [], currentVersion: '4.4.1' };
+      if (method === 'installedRuntimeStatus') return { outdated: [], currentVersion: '4.4.2' };
       if (method === 'bongoDetail') {
         return {
           id: 'silver-wolf',

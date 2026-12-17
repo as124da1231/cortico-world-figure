@@ -36,6 +36,8 @@ import {
   normalizeRandomBehavior,
   normalizeSnapEdges,
   normalizeSnapPose,
+  normalizeCartoonExtras,
+  normalizeShellPhysics,
 } from '../workbench/pack/backends/figure-body.js';
 
 /** Imported packages may not redirect copying or editing outside their own directory. */
@@ -166,9 +168,12 @@ type ProfileSetting =
   | 'idleBreath'
   | 'clickReaction'
   | 'allowFlip'
+  | 'shellPhysics'
   | 'breathingScale'
   | 'dragFeedback'
+  | 'cartoonExtras'
   | 'groundShadow'
+  | 'kitParticles'
   | 'placement'
   | 'windowSnap'
   | 'snapEdges'
@@ -221,11 +226,14 @@ export async function packDetail(root: string) {
     crop: normalizeBodyCrop(readProfileSetting(profile.text, 'crop')),
     gaze: normalizeGazeConfig(readProfileSetting(profile.text, 'gaze')),
     idleBreath: readProfileSetting(profile.text, 'idleBreath') !== false,
+    shellPhysics: normalizeShellPhysics(readProfileSetting(profile.text, 'shellPhysics')),
     breathingScale: readProfileSetting(profile.text, 'breathingScale') !== false,
+    cartoonExtras: normalizeCartoonExtras(readProfileSetting(profile.text, 'cartoonExtras'), false),
     clickReaction: normalizeClickReaction(readProfileSetting(profile.text, 'clickReaction')),
     allowFlip: readProfileSetting(profile.text, 'allowFlip') !== false,
     dragFeedback: normalizeDragFeedback(readProfileSetting(profile.text, 'dragFeedback')),
     groundShadow: normalizeGroundShadow(readProfileSetting(profile.text, 'groundShadow')),
+    kitParticles: readProfileSetting(profile.text, 'kitParticles') !== false,
     placement: normalizePlacement(rawPlacement),
     windowSnap: Boolean(snapEdges?.windowTop),
     snapEdges,
@@ -482,11 +490,14 @@ export interface PackEdit {
   aboutEn?: string;
   bodyGain?: number;
   idleBreath?: boolean;
+  shellPhysics?: boolean;
   breathingScale?: boolean;
+  cartoonExtras?: boolean;
   clickReaction?: 'native' | 'expression' | 'none';
   allowFlip?: boolean;
   dragFeedback?: number;
   groundShadow?: boolean;
+  kitParticles?: boolean;
   placement?: 'floor' | 'free' | 'pin' | 'windows';
   windowSnap?: boolean;
   snapEdges?: { windowTop?: boolean; screenSides?: boolean };
@@ -510,8 +521,12 @@ export async function editPack(packDir: string, patch: PackEdit): Promise<void> 
   if (patch.style !== undefined && !['natural', 'lively', 'calm', 'shy'].includes(patch.style)) throw new Error('动作风格无效');
   const idleBreath = patch.idleBreath;
   if (idleBreath !== undefined && typeof idleBreath !== 'boolean') throw Error('待机呼吸设置无效');
+  const shellPhysics = patch.shellPhysics;
+  if (shellPhysics !== undefined && typeof shellPhysics !== 'boolean') throw Error('外框物理总开关设置无效');
   const breathingScale = patch.breathingScale;
   if (breathingScale !== undefined && typeof breathingScale !== 'boolean') throw Error('呼吸缩放设置无效');
+  const cartoonExtras = patch.cartoonExtras;
+  if (cartoonExtras !== undefined && typeof cartoonExtras !== 'boolean') throw Error('卡通附加反应设置无效');
   const clickReaction = patch.clickReaction;
   if (clickReaction !== undefined && normalizeClickReaction(clickReaction) !== clickReaction) throw Error('单击反应选项无效');
   const allowFlip = patch.allowFlip;
@@ -520,6 +535,8 @@ export async function editPack(packDir: string, patch: PackEdit): Promise<void> 
   if (dragFeedback !== undefined && normalizeDragFeedback(dragFeedback) !== dragFeedback) throw Error('拖动反馈应为 0%–150%');
   const groundShadow = patch.groundShadow;
   if (groundShadow !== undefined && typeof groundShadow !== 'boolean') throw Error('脚底阴影设置无效');
+  const kitParticles = patch.kitParticles;
+  if (kitParticles !== undefined && typeof kitParticles !== 'boolean') throw Error('原生情绪符号设置无效');
   const rawPlacement = patch.placement;
   if (rawPlacement !== undefined && rawPlacement !== 'windows' && !PLACEMENT_MODES.includes(rawPlacement)) throw Error('桌面落点设置无效');
   const placement = rawPlacement === 'windows' ? 'floor' : rawPlacement;
@@ -571,9 +588,9 @@ export async function editPack(packDir: string, patch: PackEdit): Promise<void> 
     if (patch.nameZh) opt.name.zh = patch.nameZh;
     if (patch.nameEn) opt.name.en = patch.nameEn;
   }
-  const editPresentation = crop || gaze || idleBreath !== undefined || breathingScale !== undefined
+  const editPresentation = crop || gaze || idleBreath !== undefined || shellPhysics !== undefined || breathingScale !== undefined || cartoonExtras !== undefined
     || clickReaction !== undefined || allowFlip !== undefined || dragFeedback !== undefined
-    || groundShadow !== undefined || placement !== undefined || windowSnap !== undefined
+    || groundShadow !== undefined || kitParticles !== undefined || placement !== undefined || windowSnap !== undefined
     || snapEdgesPatch !== undefined || snapPose !== undefined || idleThrottle !== undefined || randomBehavior !== undefined;
   if (Number.isFinite(patch.bodyGain) || patch.style || editPresentation) {
     const profiles = await profileFiles(packDir);
@@ -581,11 +598,13 @@ export async function editPack(packDir: string, patch: PackEdit): Promise<void> 
     if (crop && !live2dProfile) throw Error('这份形象包不支持上半身取景');
     if (gaze && !live2dProfile) throw Error('这份形象包不支持视线跟随设置');
     if (idleBreath !== undefined && !live2dProfile) throw Error('这份形象包不支持待机呼吸设置');
+    if ((shellPhysics !== undefined || cartoonExtras !== undefined) && !live2dProfile) throw Error('这份形象包不支持外框物理设置');
     if (breathingScale !== undefined && !live2dProfile) throw Error('这份形象包不支持呼吸缩放设置');
     if (clickReaction !== undefined && !live2dProfile) throw Error('这份形象包不支持单击反应设置');
     if (allowFlip !== undefined && !live2dProfile) throw Error('这份形象包不支持左右翻面设置');
     if (dragFeedback !== undefined && !live2dProfile) throw Error('这份形象包不支持拖动反馈设置');
     if (groundShadow !== undefined && !live2dProfile) throw Error('这份形象包不支持脚底阴影设置');
+    if (kitParticles !== undefined && !live2dProfile) throw Error('这份形象包不支持原生情绪符号设置');
     if ((placement !== undefined || windowSnap !== undefined || snapEdgesPatch !== undefined || snapPose !== undefined || idleThrottle !== undefined || randomBehavior !== undefined) && !live2dProfile) {
       throw Error('这份形象包不支持桌面落点或停靠设置');
     }
@@ -625,11 +644,14 @@ export async function editPack(packDir: string, patch: PackEdit): Promise<void> 
         }
         if (gaze) s = writeProfileSetting(s, 'gaze', gaze);
         if (idleBreath !== undefined) s = writeProfileSetting(s, 'idleBreath', idleBreath);
+        if (shellPhysics !== undefined) s = writeProfileSetting(s, 'shellPhysics', shellPhysics);
         if (breathingScale !== undefined) s = writeProfileSetting(s, 'breathingScale', breathingScale);
+        if (cartoonExtras !== undefined) s = writeProfileSetting(s, 'cartoonExtras', cartoonExtras);
         if (clickReaction !== undefined) s = writeProfileSetting(s, 'clickReaction', clickReaction);
         if (allowFlip !== undefined) s = writeProfileSetting(s, 'allowFlip', allowFlip);
         if (dragFeedback !== undefined) s = writeProfileSetting(s, 'dragFeedback', dragFeedback);
         if (groundShadow !== undefined) s = writeProfileSetting(s, 'groundShadow', groundShadow);
+        if (kitParticles !== undefined) s = writeProfileSetting(s, 'kitParticles', kitParticles);
         if (placement !== undefined) s = writeProfileSetting(s, 'placement', placement);
         if (computedSnapEdges) {
           s = writeProfileSetting(s, 'windowSnap', computedSnapEdges.windowTop);

@@ -507,11 +507,11 @@ export class Live2dWorld implements World {
       return { status: 'closed' };
     }
     if (method === 'manualSave') {
-      const [token, bindings, wardrobe, disabledWords, clickPool, grabReaction, touchParts, presets] = args;
+      const [token, bindings, wardrobe, disabledWords, clickPool, grabReaction, touchParts, presets, idleDisabledWords] = args;
       if (typeof token !== 'string' || !token || !Array.isArray(bindings)
           || wardrobe != null && !Array.isArray(wardrobe)) throw Error('绑定保存参数无效');
       if (this.browserEditors.has(token)) throw Error('请在当前浏览器编辑页保存。');
-      return this.saveManual(token, bindings, wardrobe ?? undefined, disabledWords, clickPool, grabReaction, touchParts, presets);
+      return this.saveManual(token, bindings, wardrobe ?? undefined, disabledWords, clickPool, grabReaction, touchParts, presets, idleDisabledWords);
     }
     if (method === 'assistState') return { ...automationMode(this.opts.getConfig()), plans: this.automation.pending(), submissions: this.automation.submissions() };
     if (method === 'importDesktopSource') return this.importDesktopSource(packId(args[0]));
@@ -874,7 +874,7 @@ export class Live2dWorld implements World {
     }
   }
 
-  private async doBuild(dir: string, opts: { remember?: boolean; native?: unknown; wardrobe?:any[]; presets?:unknown; disabledWords?:string[]; clickPool?:unknown; grabReaction?:unknown; touchParts?:unknown; modelFile?: string; fingerprint?: string; sourceFingerprint?: string; signal?: AbortSignal; skipImages?: AbortSignal; onSaveStage?: (stage: ManualSaveStage) => void } = {}) {
+  private async doBuild(dir: string, opts: { remember?: boolean; native?: unknown; wardrobe?:any[]; presets?:unknown; disabledWords?:string[]; idleDisabledWords?:string[]; clickPool?:unknown; grabReaction?:unknown; touchParts?:unknown; modelFile?: string; fingerprint?: string; sourceFingerprint?: string; signal?: AbortSignal; skipImages?: AbortSignal; onSaveStage?: (stage: ManualSaveStage) => void } = {}) {
     opts.signal?.throwIfAborted();
     this.guard(dir);
     this.requireNotice();
@@ -977,7 +977,7 @@ export class Live2dWorld implements World {
           if(model) catalog.model=model;
           const bindings=(opts.native as any)?.bindings||[];
           await writeFile(join(finalDir,LIBRARY),JSON.stringify({version:1,catalog,bindings}));
-          if(opts.wardrobe||opts.touchParts!==undefined||opts.presets!==undefined)await writeNativePack(finalDir,catalog,bindings,false,opts.wardrobe||[],opts.disabledWords,opts.clickPool,opts.grabReaction,opts.touchParts,opts.presets);
+          if(opts.wardrobe||opts.touchParts!==undefined||opts.presets!==undefined||opts.idleDisabledWords!==undefined)await writeNativePack(finalDir,catalog,bindings,false,opts.wardrobe||[],opts.disabledWords,opts.clickPool,opts.grabReaction,opts.touchParts,opts.presets,opts.idleDisabledWords);
           await enablePackPerformance(finalDir);
         }
       }
@@ -1103,7 +1103,8 @@ export class Live2dWorld implements World {
       const rec=this.state.builds?.find(b=>b.id===String(args[0]));
       if(!rec?.manualAvailable)throw Error('请重新导入模型以编辑原生动作');
       const library=JSON.parse(await readFile(join(rec.packDir,LIBRARY),'utf8'));
-      return this.manual.open(rec.packDir,library.catalog,library.bindings||[],undefined,rec.id,requestedToken,library.wardrobe||[],this.opts.getConfig().previewSize,validateDisabledWords(library.disabledWords??[]),library.clickPool??[],library.grabReaction,library.touchParts??[],library.wardrobePresets??[]);
+      const savedIdle = library.idleDisabledWords !== undefined ? validateDisabledWords(library.idleDisabledWords) : undefined;
+      return this.manual.open(rec.packDir,library.catalog,library.bindings||[],undefined,rec.id,requestedToken,library.wardrobe||[],this.opts.getConfig().previewSize,validateDisabledWords(library.disabledWords??[]),library.clickPool??[],library.grabReaction,library.touchParts??[],library.wardrobePresets??[],savedIdle);
     }
     const token=String(args[0]),dir=String(args[1]);
     const paths=await this.importer.preserveForAutomation(token,join(this.workRoot(),'automation-inputs'),this.retainedImportPaths());
@@ -1145,8 +1146,8 @@ export class Live2dWorld implements World {
           while (this.browserDrafts.size > 16) this.browserDrafts.delete(this.browserDrafts.keys().next().value!);
         },
         keepAlive: () => { this.manual.get(token); },
-        save: async (bindings, wardrobe, disabledWords, clickPool, grabReaction, touchParts, presets) => {
-          const result = await this.exclusive(() => this.saveManual(token, bindings, wardrobe, disabledWords, clickPool, grabReaction, touchParts, presets)) as {buildId?: string; warn?: string};
+        save: async (bindings, wardrobe, disabledWords, clickPool, grabReaction, touchParts, presets, idleDisabledWords) => {
+          const result = await this.exclusive(() => this.saveManual(token, bindings, wardrobe, disabledWords, clickPool, grabReaction, touchParts, presets, idleDisabledWords)) as {buildId?: string; warn?: string};
           return { buildId: result.buildId, warn: result.warn };
         },
         skipImages: () => this.invoke('workbench', 'manualSkipImages', [token]),
@@ -1177,7 +1178,7 @@ export class Live2dWorld implements World {
     return { stage: pending?.kind === 'manual' && pending.token === token ? pending.stage : null };
   }
 
-  private async saveManual(token:string,values:any[],groups?:any[],disabledWords?:unknown,clickPool?:unknown,grabReaction?:unknown,touchParts?:unknown,presets?:unknown) {
+  private async saveManual(token:string,values:any[],groups?:any[],disabledWords?:unknown,clickPool?:unknown,grabReaction?:unknown,touchParts?:unknown,presets?:unknown,idleDisabledWords?:unknown) {
     const receipt=this.manual.saved(token);if(receipt)return receipt;
     this.requireNotice();
     const session = this.manual.get(token);
@@ -1187,6 +1188,7 @@ export class Live2dWorld implements World {
     session.saving = true;
     try{
     const disabled = disabledWords === undefined ? undefined : validateDisabledWords(disabledWords);
+    const idleDisabled = idleDisabledWords === undefined ? undefined : validateDisabledWords(idleDisabledWords);
     const {bindings}=await this.manual.validate(token,values);
     const previous=await readFile(join(session.pack,LIBRARY),'utf8').then(s=>JSON.parse(s).wardrobe||[]).catch(()=>[]);
     const wardrobe=wardrobeConfig(session.catalog,groups??previous,bindings).groups;
@@ -1198,7 +1200,7 @@ export class Live2dWorld implements World {
       const current=await inspectNative(session.source);
       if(current.fingerprint!==session.catalog.fingerprint)throw Error('模型素材已变化，请重新打开编辑');
       const result=await this.doBuild(session.source.dir,{
-        remember:false,modelFile:session.source.file,native:nativeConfig(current,bindings),wardrobe,presets,disabledWords:disabled,clickPool,grabReaction,touchParts,
+        remember:false,modelFile:session.source.file,native:nativeConfig(current,bindings),wardrobe,presets,disabledWords:disabled,idleDisabledWords:idleDisabled,clickPool,grabReaction,touchParts,
         fingerprint:current.fingerprint,skipImages:controller.signal,onSaveStage:stage=>{pending.stage=stage;},
       });
       this.manual.complete(token,result);return result;
@@ -1210,7 +1212,7 @@ export class Live2dWorld implements World {
       await mkdir(parent,{recursive:true});await cp(session.pack,target,{recursive:true});
       await refreshPackRuntime(RUNTIME_DIR, target);
       await setPackAppearance(target);
-      await writeNativePack(target,session.catalog,bindings,false,wardrobe,disabled,clickPool,grabReaction,touchParts,presets);
+      await writeNativePack(target,session.catalog,bindings,false,wardrobe,disabled,clickPool,grabReaction,touchParts,presets,idleDisabled);
       await enablePackPerformance(target);
       if (!controller.signal.aborted && wardrobe.some(group=>group.options.length)) pending.stage='images';
       const warn = await this.captureWardrobe(target, undefined, controller.signal);
@@ -1706,6 +1708,8 @@ async function prepareFigureRuntime(dir: string, cfg: Live2dSection, immediate: 
       || !existsSync(join(dir, 'backends', 'click-reaction.js'))
       || !existsSync(join(dir, 'backends', 'figure-body.js'))
       || !existsSync(join(dir, 'backends', 'pet-body.js'))
+      || !(await readFile(join(dir, 'backends', 'figure-body.js')).catch(() => null))?.equals(await readFile(join(RUNTIME_DIR, 'backends', 'figure-body.js')))
+      || !(await readFile(join(dir, 'backends', 'emotion-effects', 'index.js')).catch(() => null))?.equals(await readFile(join(RUNTIME_DIR, 'backends', 'emotion-effects', 'index.js')))
       || !installedVoice?.equals(await readFile(join(RUNTIME_DIR, voiceBackend)))
       || !installedCrop?.equals(await readFile(join(RUNTIME_DIR, cropConfig)))
       || !installedBody?.equals(await readFile(join(RUNTIME_DIR, bodyBackend)))

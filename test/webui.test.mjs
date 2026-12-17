@@ -250,7 +250,7 @@ test('model cards display only the supported model types', async t => {
   assert.deepEqual(labels, {old:null,u:null,b:'BongoCat',l:'Live2D'});
 });
 
-test('the effects tab keeps Coo original fixed and saves multiple optional styles', async t => {
+test('the effects tab lets Coo original be toggled off (none / no-native) and saves multiple optional styles', async t => {
   const {root, configCalls, guards} = await mount(t, {effects:true, appearanceValues:{emotionEffect:'flow'}});
   const cards = [...root.querySelectorAll('.l2d-effect-card')];
   const checks = cards.map(card => card.querySelector('input[type="checkbox"]'));
@@ -258,13 +258,24 @@ test('the effects tab keeps Coo original fixed and saves multiple optional style
   assert.equal(root.querySelectorAll('.l2d-effects-grid :is(img,svg,canvas)').length, 0);
   assert.ok(cards.every(card => card.querySelector('.l2d-effect-symbol[aria-hidden="true"]').textContent.trim()
     && card.querySelector('small').textContent.trim()));
-  assert(checks[0].checked && checks[0].disabled);
+  assert(checks[0].checked && !checks[0].disabled);
   assert.deepEqual(checks.filter(input=>input.checked).map(input=>input.value),['native','flow']);
   assert.ok(root.querySelector('.l2d-panel-version .l2d-version-corner'));
   cards[4].click();
   await tick();
   assert.deepEqual(configCalls, [{group:'figure', values:{'worlds.figure.emotionEffects':'flow,bubbles','worlds.figure.emotionEffectSize':'medium'}}]);
   assert.deepEqual(checks.filter(input=>input.checked).map(input=>input.value),['native','flow','bubbles']);
+  // Uncheck Coo native -> saves 'no-native,flow,bubbles'
+  cards[0].click();
+  await tick();
+  assert.equal(configCalls.at(-1).values['worlds.figure.emotionEffects'], 'no-native,flow,bubbles');
+  // Uncheck remaining optional effects -> saves 'none' (all mood particles off)
+  cards[3].click();
+  await tick();
+  cards[4].click();
+  await tick();
+  assert.equal(configCalls.at(-1).values['worlds.figure.emotionEffects'], 'none');
+  assert.deepEqual(checks.filter(input=>input.checked).map(input=>input.value), []);
   assert.equal(root.querySelector('.l2d-effects-status').textContent, '已保存');
   assert.equal(guards[0](), null);
   assert.deepEqual([...root.querySelectorAll('.l2d-effect-card')], cards);

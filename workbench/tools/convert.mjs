@@ -26,10 +26,12 @@ import {
   writePackSoulLink,
 } from './pack-runtime.mjs';
 import {
+  normalizeCartoonExtras,
   normalizeGroundShadow,
   normalizeIdleThrottle,
   normalizePlacement,
   normalizeRandomBehavior,
+  normalizeShellPhysics,
   normalizeSnapEdges,
   normalizeSnapPose,
 } from '../pack/backends/figure-body.js';
@@ -407,6 +409,8 @@ const snapPose = normalizeSnapPose(overrides.snapPose);
 const idleThrottle = normalizeIdleThrottle(overrides.idleThrottle, Boolean(bongo));
 const randomBehavior = normalizeRandomBehavior(overrides.randomBehavior);
 const groundShadow = normalizeGroundShadow(overrides.groundShadow ?? overrides.fit?.groundShadow);
+const shellPhysics = normalizeShellPhysics(overrides.shellPhysics);
+const cartoonExtras = normalizeCartoonExtras(overrides.cartoonExtras, false);
 const motion = { kind: bongo || overrides.motion?.kind === 'stand' || placement === 'pin' ? 'stand' : 'roam', speed: motionSpeed };
 const fit = overrides.fit ?? { mode: 'contain', anchor: 'bottom', padding: [0.04, 0.02], offset: [0, 0], zoom: 1, ...(bongo ? { autoFit: false } : {}) };
 
@@ -814,7 +818,7 @@ const profileJs = `/**
 export default {
   fit: ${JSON.stringify(fit)},
   motion: ${JSON.stringify(motion)},
-${placement !== 'floor' ? `  placement: ${JSON.stringify(placement)},\n` : ''}${windowSnap ? `  windowSnap: true,\n` : ''}${hasAnySnapEdge ? `  snapEdges: ${JSON.stringify(snapEdges)},\n` : ''}${snapPose ? `  snapPose: ${JSON.stringify(snapPose)},\n` : ''}${idleThrottle ? `  idleThrottle: true,\n` : ''}${randomBehavior.mode !== 'off' ? `  randomBehavior: ${JSON.stringify(randomBehavior)},\n` : ''}${!groundShadow ? `  groundShadow: false,\n` : ''}  render: ${JSON.stringify(overrides.render ?? { mode: 'original', textureLimit: MAX_TEX, canvasLimit: 0, strict: true })},
+${placement !== 'floor' ? `  placement: ${JSON.stringify(placement)},\n` : ''}${windowSnap ? `  windowSnap: true,\n` : ''}${hasAnySnapEdge ? `  snapEdges: ${JSON.stringify(snapEdges)},\n` : ''}${snapPose ? `  snapPose: ${JSON.stringify(snapPose)},\n` : ''}${idleThrottle ? `  idleThrottle: true,\n` : ''}${randomBehavior.mode !== 'off' ? `  randomBehavior: ${JSON.stringify(randomBehavior)},\n` : ''}${!groundShadow ? `  groundShadow: false,\n` : ''}${!shellPhysics ? `  shellPhysics: false,\n` : ''}${cartoonExtras ? `  cartoonExtras: true,\n` : ''}  render: ${JSON.stringify(overrides.render ?? { mode: 'original', textureLimit: MAX_TEX, canvasLimit: 0, strict: true })},
 ${overrides.extent ? `  extent: ${JSON.stringify(overrides.extent)},\n` : ''}${overrides.anchors ? `  anchors: ${JSON.stringify(overrides.anchors)},\n` : ''}  parts: { base: ${JSON.stringify(guessBaseParts(motions))} },
 ${Object.keys(cleanParts).length || Object.keys(cleanParams).length
     ? `  clean: { parts: ${JSON.stringify(cleanParts)}, params: ${JSON.stringify(cleanParams)} },\n`
@@ -871,8 +875,8 @@ if (existsSync(vendorDir)) {
   await writePackSoulLink(RUNTIME, OUT);
 }
 
-const agplPath = resolve(RUNTIME, '..', 'LICENSE');
-if (existsSync(agplPath)) await copyFile(agplPath, join(OUT, 'LICENSE'));
+const licensePath = resolve(RUNTIME, '..', 'LICENSE');
+if (existsSync(licensePath)) await copyFile(licensePath, join(OUT, 'LICENSE'));
 await writeFile(join(OUT, 'LICENSES.txt'), PACK_LICENSES_TEXT, 'utf8');
 
 const LABELS = {

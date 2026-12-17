@@ -52,8 +52,8 @@ const effectsGallery = {
     const heading = el('h3', null, t('随包特效', 'Included effects'));
     heading.id = 'l2d-effects-heading';
     intro.append(heading, el('p', null, t(
-      '勾选随包安装的特效，在 Coo 装扮里切换。',
-      'Choose which effects to include, then switch between them in Dress up.',
+      '勾选随包安装的特效，在 Coo 装扮里切换；全部取消勾选则不显示情绪粒子特效。',
+      'Choose which effects to include, or uncheck all to hide mood particle effects.',
     )));
     const sizes = el('fieldset', 'l2d-effect-sizes');
     const sizeChoices = el('div', 'l2d-effect-size-choices');
@@ -93,7 +93,7 @@ const effectsGallery = {
         selectedLabel.style.visibility = input.checked ? 'visible' : 'hidden';
       }
       for (const [size, input] of sizeOptions) input.checked = size === selected.size;
-      sizes.disabled = selected.styles.length === 1;
+      sizes.disabled = !selected.styles.some(style => style !== 'native' && style !== 'none');
       sizeHint.style.visibility = sizes.disabled ? 'visible' : 'hidden';
     }
     async function saveSelection() {
@@ -105,7 +105,7 @@ const effectsGallery = {
       try {
         const patch = {};
         if (!sameEffects(saved, choice)) {
-          patch['worlds.figure.emotionEffects'] = choice.styles.slice(1).join(',') || 'native';
+          patch['worlds.figure.emotionEffects'] = serializeEmotionEffects(choice.styles);
           patch['worlds.figure.emotionEffectSize'] = choice.size;
         }
         if (!sameThemes(saved, choice)) patch['worlds.figure.themePalettes'] = choice.themes.join(',');
@@ -157,18 +157,17 @@ const effectsGallery = {
     }
     for (const style of EMOTION_EFFECTS) {
       const [glyph, title, description] = copy[style];
-      const card = el('label', 'l2d-card l2d-effect-card' + (style === 'native' ? ' is-default' : ''));
-      const input = el('input', style === 'native' ? 'l2d-effect-radio' : 'l2d-effect-check');
+      const card = el('label', 'l2d-card l2d-effect-card');
+      const input = el('input', 'l2d-effect-check');
       input.type = 'checkbox';
       input.name = 'l2d-pet-effect';
       input.value = style;
-      input.disabled = style === 'native';
       input.setAttribute('aria-label', title);
       const symbol = el('span', 'l2d-effect-symbol', glyph);
       symbol.setAttribute('aria-hidden', 'true');
       const details = el('span', 'l2d-effect-details');
       const label = el('span', 'l2d-effect-label');
-      const selectedLabel = el('span', 'l2d-effect-selected', style === 'native' ? t('默认启用', 'On by default') : t('随包', 'Included'));
+      const selectedLabel = el('span', 'l2d-effect-selected', t('随包', 'Included'));
       selectedLabel.setAttribute('aria-hidden','true');
       label.append(el('strong', null, title), selectedLabel);
       const descriptionText = el('small', null, description);
@@ -180,7 +179,7 @@ const effectsGallery = {
       options.set(style, {card, input, selectedLabel});
       input.addEventListener('change', () => {
         if (inactive() || input.disabled) return;
-        const styles = selected.styles.filter(choice=>choice !== style);
+        const styles = selected.styles.filter(choice => choice !== 'none' && choice !== style);
         if (input.checked) styles.push(style);
         selected = {...selected, styles:normalizeEmotionEffects(styles)};
         paintSelection();
