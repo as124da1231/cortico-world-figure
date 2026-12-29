@@ -367,27 +367,36 @@ export async function buildPack(
   return out;
 }
 
+/** Limit concurrent filesystem requests even when the library contains many packs. */
+async function visitEntries<T>(entries: T[], visit: (entry: T) => Promise<void>): Promise<void> {
+  let next = 0;
+  async function worker() {
+    while (next < entries.length) await visit(entries[next++]);
+  }
+  await Promise.all(Array.from({ length: Math.min(6, entries.length) }, worker));
+}
+
 export async function findInstalledTargets(figuresDir: string, id: string, ignore?: string): Promise<string[]> {
   const target = childPath(figuresDir, id);
   const entries = await readdir(figuresDir, { withFileTypes: true }).catch((error: NodeJS.ErrnoException) => {
     if (error.code === 'ENOENT') return [];
     throw error;
   });
-  const occupied = [];
-  for (const entry of entries) {
+  const occupied: string[] = [];
+  await visitEntries(entries, async entry => {
     const path = join(figuresDir, entry.name);
-    if (path === ignore) continue;
+    if (path === ignore) return;
     if (process.platform === 'win32' ? path.toLowerCase() === target.toLowerCase() : path === target) {
       occupied.push(path);
-      continue;
+      return;
     }
-    if (!entry.isDirectory()) continue;
+    if (!entry.isDirectory()) return;
     const file = join(path, 'figure.json');
     const info = await lstat(file).catch(() => null);
-    if (!info?.isFile() || info.size > 4 * 1048576) continue;
+    if (!info?.isFile() || info.size > 4 * 1048576) return;
     const existingId = await readFile(file, 'utf8').then(text => parseFigureJson(text)?.id).catch(() => null);
     if (existingId === id) occupied.push(path);
-  }
+  });
   return occupied.sort();
 }
 
@@ -735,30 +744,25 @@ export async function scanInstalledFigurePacks(figuresDir: string, _runtimeDir: 
     throw e;
   });
   const outdated: OutdatedInstalledPack[] = [];
-  for (const entry of entries) {
-    if (!entry.isDirectory() || entry.isSymbolicLink() || entry.name.startsWith('.')) continue;
+  await visitEntries(entries, async entry => {
+    if (!entry.isDirectory() || entry.isSymbolicLink() || entry.name.startsWith('.')) return;
     const dir = join(figuresDir, entry.name);
     const buildFile = join(dir, 'build.json');
     const manifestFile = join(dir, 'figure.json');
-    const buildInfo = await lstat(buildFile).catch(() => null);
-    const manInfo = await lstat(manifestFile).catch(() => null);
-    if (!buildInfo?.isFile() || buildInfo.isSymbolicLink() || !manInfo?.isFile() || manInfo.isSymbolicLink()) continue;
-    const build = await readFile(buildFile, 'utf8').then(parseFigureJson).catch(() => null);
-    const manifest = await readFile(manifestFile, 'utf8').then(parseFigureJson).catch(() => null);
-    if (build?.tool !== 'cortico-live2d-pack' || !manifest?.id) continue;
-    const isBongo = build.sourceFormat === 'bongocat' || existsSync(join(dir, 'bongo.json'));
-    const bongoCoreText = isBongo ? await readFile(join(dir, 'vendor', 'easy-live2d', 'core.js'), 'utf8').catch(() => '') : '';
-    const bongoRuntimeText = isBongo ? await readFile(join(dir, 'backends', 'bongo-runtime.js'), 'utf8').catch(() => '') : '';
-    const live2dText = !isBongo ? await readFile(join(dir, 'backends', 'live2d.js'), 'utf8').catch(() => '') : '';
-    const hasCurrentBackend = isBongo
-      ? (bongoCoreText.includes('preserveDrawingBuffer')
-        && bongoRuntimeText.includes('calibrateBongoAxisSigns')
-        && existsSync(join(dir, 'backends', 'bongo-config.js')))
-      : (existsSync(join(dir, 'backends', 'pet-body.js'))
-        && existsSync(join(dir, 'backends', 'control-axes.js'))
-        && live2dText.includes('preserveDrawingBuffer')
-        && live2dText.includes('unshiftedY'));
-    if (build.runtimeVersion === PACK_RUNTIME_VERSION && hasCurrentBackend) continue;
+    const regular = async (file: string) => {
+      const info = await lstat(file).catch((e: NodeJS.ErrnoException) => {
+        if (e.code === 'ENOENT') return null;
+        throw e;
+      });
+      return info?.isFile() && !info.isSymbolicLink();
+    };
+    if (!await regular(buildFile) || !await regular(manifestFile)) return;
+    const [build, manifest] = await Promise.all([buildFile, manifestFile].map(async file => {
+      const data = await readFile(file, 'utf8');
+      try { return parseFigureJson(data); } catch { return null; }
+    }));
+    if (build?.tool !== 'cortico-live2d-pack' || !manifest?.id) return;
+    if (build.runtimeVersion === PACK_RUNTIME_VERSION && await hasCurrentBackend(dir, build.sourceFormat)) return;
     outdated.push({
       id: String(manifest.id),
       dir,
@@ -766,9 +770,25 @@ export async function scanInstalledFigurePacks(figuresDir: string, _runtimeDir: 
       nameEn: typeof manifest.name?.en === 'string' ? manifest.name.en : String(manifest.id),
       runtimeVersion: typeof build.runtimeVersion === 'string' ? build.runtimeVersion : null,
     });
-  }
+  });
   outdated.sort((a, b) => a.id.localeCompare(b.id));
   return { outdated, currentVersion: PACK_RUNTIME_VERSION };
+}
+
+async function hasCurrentBackend(dir: string, format?: string): Promise<boolean> {
+  const read = async (file: string) => readFile(join(dir, file), 'utf8').catch((e: NodeJS.ErrnoException) => {
+    if (e.code === 'ENOENT') return '';
+    throw e;
+  });
+  if (format === 'bongocat' || existsSync(join(dir, 'bongo.json'))) {
+    const [core, runtime] = await Promise.all([read('vendor/easy-live2d/core.js'), read('backends/bongo-runtime.js')]);
+    return core.includes('preserveDrawingBuffer') && runtime.includes('calibrateBongoAxisSigns')
+      && existsSync(join(dir, 'backends', 'bongo-config.js'));
+  }
+  const [body, renderer] = await Promise.all([read('backends/live2d.js'), read('backends/render-config.js')]);
+  return existsSync(join(dir, 'backends', 'pet-body.js')) && existsSync(join(dir, 'backends', 'control-axes.js'))
+    && body.includes('preserveDrawingBuffer') && body.includes('unshiftedY')
+    && body.includes('createDrawBudget') && renderer.includes('createDrawBudget');
 }
 
 export async function refreshInstalledFigurePacks(
@@ -779,7 +799,7 @@ export async function refreshInstalledFigurePacks(
   opts.signal?.throwIfAborted();
   figuresDir = await canonicalPath(figuresDir);
   const { outdated } = await scanInstalledFigurePacks(figuresDir, runtimeDir);
-  const wanted = opts.ids?.length ? new Set(opts.ids) : null;
+  const wanted = opts.ids === undefined ? null : new Set(opts.ids);
   const targets = wanted ? outdated.filter(item => wanted.has(item.id)) : outdated;
   const updated: string[] = [];
   const skipped: string[] = [];
@@ -812,6 +832,7 @@ export async function refreshInstalledFigurePacks(
         }
       }
 
+      opts.signal?.throwIfAborted();
       await rename(item.dir, previous);
       swapped = true;
       await rename(pending, item.dir);
@@ -843,7 +864,7 @@ export async function syncInstalledPackAppearance(
   opts.signal?.throwIfAborted();
   if (!existsSync(figuresDir)) return { updated: [] };
   figuresDir = await canonicalPath(figuresDir);
-  const entries = await readdir(figuresDir, { withFileTypes: true }).catch(() => []);
+  const entries = await readdir(figuresDir, { withFileTypes: true });
   const updated: string[] = [];
   for (const entry of entries) {
     if (!entry.isDirectory() || entry.name.startsWith('.')) continue;
@@ -866,6 +887,7 @@ export async function syncInstalledPackAppearance(
       const afterManifest = await readPackManifest(pending);
       if (afterManifest.id !== beforeManifest.id) throw new Error('同步个性化设置不能改变形象 ID');
       await checkPackRuntime(pending, afterManifest.entry, afterManifest.export);
+      opts.signal?.throwIfAborted();
       await rename(dir, previous);
       swapped = true;
       await rename(pending, dir);

@@ -22,11 +22,11 @@ const effectsGallery = {
       softglow: ['✦', t('柔光流尘 · 第二版', 'Softglow dust · V2'), t('柔光与光尘掠过形象。', 'Soft light and dust sweep past the figure.')],
     };
     const axisCopy = {
-      framing: ['⊞', t('取景（全身 / 上半身）', 'Framing (Full / Upper)'), t('在全身与上半身景别间平滑过渡切换。', 'Smoothly switch between full-body and upper-body framing.')],
-      idle: ['☾', t('待机表现（默认 / 安静 / 活泼）', 'Idle mode (Default / Quiet / Lively)'), t('一键切安静模式屏蔽被动待机动作与冒心，保留对话表演。', 'Mute passive idle triggers in Quiet mode while keeping chat actions.')],
-      shell: ['∿', t('外框动效（Q弹 / 轻柔 / 仅原生）', 'Shell motion (Bouncy / Gentle / Native)'), t('实时切换外框呼吸与拖拽形变，或仅展示模型原生骨骼物理。', 'Switch outer breathing and drag bounce or use pure native rigging.')],
-      gaze: ['◎', t('视线跟随（鼠标 / 仅对话 / 正视）', 'Gaze (Cursor / Chat / Forward)'), t('随时切换跟随鼠标、仅倾听注视或固定正视。', 'Switch between cursor tracking, chat focus and looking forward.')],
-      stance: ['⇄', t('活动与停靠（漫步 / 站桩 / 窗口 / 侧边）', 'Movement (Roam / Stand / Window / Sides)'), t('实时切换桌面走动、原地站桩、爬窗口顶沿或贴屏幕侧边。', 'Switch roaming, standing still, window-top ledges and side docking.')],
+      framing: ['⊞', t('取景', 'Framing'), t('在全身和上半身之间切换。', 'Switch between full-body and upper-body views.')],
+      idle: ['☾', t('待机表现', 'Idle behavior'), t('默认、安静或活泼。安静时仍可回应对话。', 'Choose default, quiet or lively. Quiet mode keeps chat reactions.')],
+      shell: ['∿', t('外框动效', 'Extra motion'), t('选择弹性或轻柔动效，也可只用模型原生动作。', 'Choose bouncy, gentle or model-only motion.')],
+      gaze: ['◎', t('视线跟随', 'Gaze'), t('跟随鼠标、仅对话时注视或固定正视。', 'Follow the pointer, focus during chat or look ahead.')],
+      stance: ['⇄', t('活动与停靠', 'Movement'), t('漫步、原地站定或停靠在窗口顶沿和屏幕侧边。', 'Roam, stand still or dock at a window or screen edge.')],
     };
 
     const page = el('section', 'l2d-config-page l2d-effects-page');
@@ -65,8 +65,8 @@ const effectsGallery = {
     const axesHeading = el('h3', null, t('随包快捷轴', 'Included shortcut axes'));
     axesHeading.id = 'l2d-axes-heading';
     const axesHint = el('p', null, t(
-      '勾选随包写入的实时控制栏位，在 Coo「装扮」、收藏造型转盘及对话中零重载切换。',
-      'Include live control rows to switch framing, idle, shell physics, gaze and movement in Coo Dress up.',
+      '勾选后可在 Coo「装扮」中切换。已有形象可用下方的「同步到已装形象」。',
+      'Choose which controls appear in Dress up. Use Sync below to apply them to installed figures.',
     ));
     axesHint.id = 'l2d-axes-hint';
     axesIntro.append(axesHeading, axesHint);
@@ -214,6 +214,9 @@ const effectsGallery = {
       if (!sameSelection(saved, selected)) await saveSelection();
       if (inactive() || !sameSelection(saved, selected)) return;
       syncing = true;
+      page.setAttribute('aria-busy', 'true');
+      const locked = [...page.querySelectorAll('button:enabled, input:enabled')];
+      for (const control of locked) control.disabled = true;
       syncBtn.disabled = true;
       status.classList.remove('bad');
       status.textContent = t('正在同步到已装形象…', 'Syncing installed figures…');
@@ -231,6 +234,8 @@ const effectsGallery = {
         ctx.ui.toast?.(String(error?.message || error), 'bad');
       } finally {
         syncing = false;
+        page.removeAttribute('aria-busy');
+        for (const control of locked) control.disabled = false;
         if (!inactive()) paintSelection();
       }
     });

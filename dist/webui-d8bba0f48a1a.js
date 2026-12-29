@@ -1,4 +1,4 @@
-const FIGURE_UI_VERSION = "4.4.4";
+const FIGURE_UI_VERSION = "4.4.5";
 const EMOTION_EFFECTS = Object.freeze(['native', 'off', 'kaomoji', 'orb', 'flow', 'bubbles', 'softglow']);
 const EMOTION_EFFECT_SIZES = Object.freeze(['small', 'medium', 'large']);
 const NO_NATIVE_EFFECT_TOKEN = 'no-native';
@@ -880,7 +880,7 @@ async function openBindingEditor(ctx,method,args,onSaved,onClosed) {
       const index=saveStages.findIndex(([stage])=>stage===progress?.stage);
       if(index>saveStage){saveStage=index;paintSaveProgress();}
     }catch{}finally{
-      if(alive()&&saving&&sequence===saveSequence)saveProgressTimer=win.setTimeout(()=>void pollSaveProgress(sequence),450);
+      if(alive()&&saving&&sequence===saveSequence)saveProgressTimer=ctx.timeout(()=>void pollSaveProgress(sequence),450);
     }
   }
   const syncControls=()=>{
@@ -913,7 +913,7 @@ async function openBindingEditor(ctx,method,args,onSaved,onClosed) {
     syncPreviewMode();
   };
   const setPreviewBusy=busy=>{gallery.setAttribute('aria-busy',String(busy));gallery.classList.toggle('is-pending',busy);};
-  const stopPreviewUpdates=()=>{serial++;win.clearTimeout(previewTimer);setPreviewBusy(false);};
+  const stopPreviewUpdates=()=>{serial++;previewTimer?.dispose();setPreviewBusy(false);};
   const sessionError=message=>/编辑已过期|编辑已取消|模型素材已变化|形象包已变化|原打包产物已移除|editor session ended/.test(message);
   const expireSession=message=>{
     sessionValid=false;stopPreviewUpdates();retry.hidden=true;hint.textContent=message;syncControls();paintSelection();
@@ -982,7 +982,7 @@ async function openBindingEditor(ctx,method,args,onSaved,onClosed) {
     syncControls();
   };
   const alive=()=>!closed&&!ctx.signal?.aborted;
-  const release=()=>{if(closed)return;closed=true;win.clearInterval(leaseTimer);win.clearTimeout(saveProgressTimer);closeGroupDialog?.();discardPrompt?.dispose();previewDialog?.dispose();leave?.dispose?.();ctx.signal?.removeEventListener('abort',release);stopPreviewUpdates();listResize?.disconnect();studio?.dispose();gallery.replaceChildren();modal.close();modal.remove();onClosed?.();const token=data?.token||requestedToken;if(token&&!ctx.signal?.aborted)ctx.invoke('manualClose',[token]).catch(()=>{});previous?.focus?.({preventScroll:true});};
+  const release=()=>{if(closed)return;closed=true;leaseTimer?.dispose();saveProgressTimer?.dispose();closeGroupDialog?.();discardPrompt?.dispose();previewDialog?.dispose();leave?.dispose?.();ctx.signal?.removeEventListener('abort',release);stopPreviewUpdates();listResize?.disconnect();studio?.dispose();gallery.replaceChildren();modal.close();modal.remove();onClosed?.();const token=data?.token||requestedToken;if(token&&!ctx.signal?.aborted)ctx.invoke('manualClose',[token]).catch(()=>{});previous?.focus?.({preventScroll:true});};
   const requestClose=async()=>{
     if(closed||saving||discardPrompt)return;
     if(dirty){discardPrompt=bindingDiscardPrompt(modal,zh);const accepted=await discardPrompt.result;discardPrompt=null;if(!accepted||!alive())return;}
@@ -1013,9 +1013,9 @@ async function openBindingEditor(ctx,method,args,onSaved,onClosed) {
       : page==='actions'
       ? (resource?t('单项试看 · ','Single effect · ')+resource.title:current?label(word)+' · '+[current.resource,...(current.overlays||[])].map(id=>data.resources.find(r=>r.id===id)?.title).join(' ＋ '):t('通用表现','Generic behavior'))
       : g?wardrobeGroupName(g)+' · '+(wardrobeAudition?t('试看 ','Previewing ')+resource.title:t('预览 ','Preview ')+wardrobePickName(g)):t('当前装扮','Current appearance');
-    const generation=++serial;win.clearTimeout(previewTimer);retry.hidden=true;setPreviewBusy(true);
+    const generation=++serial;previewTimer?.dispose();retry.hidden=true;setPreviewBusy(true);
     hint.textContent=studio?description:t('正在生成对照图，可以继续编辑。','Generating comparison. You can keep editing.');
-    previewTimer=win.setTimeout(async()=>{
+    previewTimer=ctx.timeout(async()=>{
       try{
         if(studio){
           await studio.play(request);
@@ -2196,7 +2196,7 @@ async function openBindingEditor(ctx,method,args,onSaved,onClosed) {
       try{await onSaved?.(result);}catch{ctx.ui.toast(t('绑定已保存，模型包列表刷新失败，请稍后重新打开页面','Bindings saved; the pack list could not refresh. Reopen the page later.'),'bad');}
     }
     catch(error){if(alive()){const message=String(error.message||error);if(sessionError(message))expireSession(message);else hint.textContent=message;ctx.ui.toast(message,'bad');}}
-    finally{win.clearTimeout(saveProgressTimer);saving=false;skippingImages=false;if(alive()){syncControls();paintSelection();}}
+    finally{saveProgressTimer?.dispose();saving=false;skippingImages=false;if(alive()){syncControls();paintSelection();}}
   };
   retry.onclick=play;
   syncControls();
@@ -2235,7 +2235,7 @@ async function openBindingEditor(ctx,method,args,onSaved,onClosed) {
     changed();heading.querySelector('.l2d-modal-sub').textContent=data.title;paintTargets();paintResources();
     if(data.truncated||data.warnings?.length)right.prepend(el('p','l2d-bind-empty',t('部分资源未能读取，列表可能不完整','Some resources could not be read; the list may be incomplete')));
     if(data.truncated)hint.textContent=t('资源扫描不完整，请核对模型内容','Resource scan is incomplete; check the model');
-    if(!studio)leaseTimer=win.setInterval(()=>{if(alive()&&sessionValid)ctx.invoke('manualKeepAlive',[data.token]).catch(error=>{const message=String(error.message||error);if(alive()&&sessionError(message))expireSession(message);});},60000);
+    if(!studio)leaseTimer=ctx.interval(()=>{if(alive()&&sessionValid)ctx.invoke('manualKeepAlive',[data.token]).catch(error=>{const message=String(error.message||error);if(alive()&&sessionError(message))expireSession(message);});},60000);
     loadPreview();
   }catch(error){if(alive())hint.textContent=String(error.message||error);}
   return {
@@ -2273,29 +2273,24 @@ function voiceView(ctx) {
   return { doc, t, el, button };
 }
 
-async function reloadFigurePrefix(ctx) {
-  const doc = ctx.root.ownerDocument;
-  const win = doc.defaultView;
-  if (!win?.fetch) throw Error('Prefix refresh unavailable');
-  // Cortico applies this at the next safe session boundary and keeps history.
-  const response = await win.fetch(new URL('/api/session/reload-prefix', doc.baseURI), {
-    method:'POST', credentials:'same-origin',
-    headers:{'x-cortico-language':ctx.language || 'zh'},
-    signal: AbortSignal.timeout(30000),
-  });
-  if (!response.ok) throw Error('Prefix refresh unavailable');
+async function refreshFigureTools(ctx) {
+  // The host owns session changes. Refresh its header after the tool list changes.
+  if (ctx.signal?.aborted) return;
+  await ctx.refresh();
+  if (ctx.signal?.aborted) return;
+  const {t} = voiceView(ctx);
+  ctx.ui.toast(t('设置已保存。若 Coo 页头显示「前缀待重载」，请点击重载以更新当前会话工具。',
+    'Saved. If the Coo header shows “Prefix drifted”, click it to update the tools in this session.'));
 }
 
 async function refreshVoiceTool(ctx, before, after) {
   if (typeof before?.syncToolReady !== 'boolean' || before.syncToolReady === after?.syncToolReady) return;
-  if (!ctx.root.ownerDocument.defaultView?.fetch) return;
-  const {t} = voiceView(ctx);
   try {
-    await reloadFigurePrefix(ctx);
+    await refreshFigureTools(ctx);
   } catch {
-    if (!ctx.signal?.aborted) ctx.ui.toast(t('设置已保存，可从 Coo 页头重载前缀以更新语音工具。', 'Saved. Reload the prefix from Coo’s page header to update the speech tool.'), 'bad');
-  } finally {
-    if (!ctx.signal?.aborted) await ctx.refresh?.().catch(() => {});
+    const {t} = voiceView(ctx);
+    if (!ctx.signal?.aborted) ctx.ui.toast(t('设置已保存。请重新打开面板，检查页头的重载提示。',
+      'Saved. Reopen the panel to check the header for a reload prompt.'), 'bad');
   }
 }
 
@@ -3414,11 +3409,11 @@ const effectsGallery = {
       softglow: ['✦', t('柔光流尘 · 第二版', 'Softglow dust · V2'), t('柔光与光尘掠过形象。', 'Soft light and dust sweep past the figure.')],
     };
     const axisCopy = {
-      framing: ['⊞', t('取景（全身 / 上半身）', 'Framing (Full / Upper)'), t('在全身与上半身景别间平滑过渡切换。', 'Smoothly switch between full-body and upper-body framing.')],
-      idle: ['☾', t('待机表现（默认 / 安静 / 活泼）', 'Idle mode (Default / Quiet / Lively)'), t('一键切安静模式屏蔽被动待机动作与冒心，保留对话表演。', 'Mute passive idle triggers in Quiet mode while keeping chat actions.')],
-      shell: ['∿', t('外框动效（Q弹 / 轻柔 / 仅原生）', 'Shell motion (Bouncy / Gentle / Native)'), t('实时切换外框呼吸与拖拽形变，或仅展示模型原生骨骼物理。', 'Switch outer breathing and drag bounce or use pure native rigging.')],
-      gaze: ['◎', t('视线跟随（鼠标 / 仅对话 / 正视）', 'Gaze (Cursor / Chat / Forward)'), t('随时切换跟随鼠标、仅倾听注视或固定正视。', 'Switch between cursor tracking, chat focus and looking forward.')],
-      stance: ['⇄', t('活动与停靠（漫步 / 站桩 / 窗口 / 侧边）', 'Movement (Roam / Stand / Window / Sides)'), t('实时切换桌面走动、原地站桩、爬窗口顶沿或贴屏幕侧边。', 'Switch roaming, standing still, window-top ledges and side docking.')],
+      framing: ['⊞', t('取景', 'Framing'), t('在全身和上半身之间切换。', 'Switch between full-body and upper-body views.')],
+      idle: ['☾', t('待机表现', 'Idle behavior'), t('默认、安静或活泼。安静时仍可回应对话。', 'Choose default, quiet or lively. Quiet mode keeps chat reactions.')],
+      shell: ['∿', t('外框动效', 'Extra motion'), t('选择弹性或轻柔动效，也可只用模型原生动作。', 'Choose bouncy, gentle or model-only motion.')],
+      gaze: ['◎', t('视线跟随', 'Gaze'), t('跟随鼠标、仅对话时注视或固定正视。', 'Follow the pointer, focus during chat or look ahead.')],
+      stance: ['⇄', t('活动与停靠', 'Movement'), t('漫步、原地站定或停靠在窗口顶沿和屏幕侧边。', 'Roam, stand still or dock at a window or screen edge.')],
     };
 
     const page = el('section', 'l2d-config-page l2d-effects-page');
@@ -3457,8 +3452,8 @@ const effectsGallery = {
     const axesHeading = el('h3', null, t('随包快捷轴', 'Included shortcut axes'));
     axesHeading.id = 'l2d-axes-heading';
     const axesHint = el('p', null, t(
-      '勾选随包写入的实时控制栏位，在 Coo「装扮」、收藏造型转盘及对话中零重载切换。',
-      'Include live control rows to switch framing, idle, shell physics, gaze and movement in Coo Dress up.',
+      '勾选后可在 Coo「装扮」中切换。已有形象可用下方的「同步到已装形象」。',
+      'Choose which controls appear in Dress up. Use Sync below to apply them to installed figures.',
     ));
     axesHint.id = 'l2d-axes-hint';
     axesIntro.append(axesHeading, axesHint);
@@ -3606,6 +3601,9 @@ const effectsGallery = {
       if (!sameSelection(saved, selected)) await saveSelection();
       if (inactive() || !sameSelection(saved, selected)) return;
       syncing = true;
+      page.setAttribute('aria-busy', 'true');
+      const locked = [...page.querySelectorAll('button:enabled, input:enabled')];
+      for (const control of locked) control.disabled = true;
       syncBtn.disabled = true;
       status.classList.remove('bad');
       status.textContent = t('正在同步到已装形象…', 'Syncing installed figures…');
@@ -3623,6 +3621,8 @@ const effectsGallery = {
         ctx.ui.toast?.(String(error?.message || error), 'bad');
       } finally {
         syncing = false;
+        page.removeAttribute('aria-busy');
+        for (const control of locked) control.disabled = false;
         if (!inactive()) paintSelection();
       }
     });
@@ -3736,7 +3736,7 @@ const effectsGallery = {
 };
 
 // The editor applies the runtime crop geometry to a small, transparent still.
-function createCropEditor({doc, t, initial, loadCover}) {
+function createCropEditor({ctx, doc, t, initial, loadCover}) {
   const win = doc.defaultView;
   const defaults = BODY_CROP_DEFAULT;
   let current = normalizeBodyCrop(initial);
@@ -3855,7 +3855,7 @@ function createCropEditor({doc, t, initial, loadCover}) {
   el.append(controls);
 
   let extent = [98,38,222,floor], head = [160,38];
-  let displayed, animation = 0, loading = false, disposed = false;
+  let displayed, animation, loading = false, disposed = false;
   function updateControls() {
     for (const [key, buttons] of selectors) {
       for (const [value, node] of buttons) node.setAttribute('aria-pressed', String(value === current[key]));
@@ -3899,27 +3899,29 @@ function createCropEditor({doc, t, initial, loadCover}) {
     bubble.setAttribute('transform', `translate(${head[0]} ${head[1] + geometry.shift - 6})`);
   }
   function cancelAnimation() {
-    if (animation) win.cancelAnimationFrame(animation);
-    animation = 0;
+    animation?.dispose();
+    animation = undefined;
   }
   function updatePreview(animate = false, from = displayed) {
     cancelAnimation();
     const target = cropGeometry(extent, current, floor);
     const reduceMotion = win.matchMedia?.('(prefers-reduced-motion: reduce)').matches;
-    if (!animate || !from || !current.transition || reduceMotion || !win.requestAnimationFrame) {
+    if (!animate || !from || !current.transition || reduceMotion || !ctx.frame) {
       draw(target);
       return;
     }
-    let start;
-    const step = time => {
-      if (disposed) return;
-      start ??= time;
-      const progress = Math.min(1, (time-start)/(1000*current.transition));
-      draw(blendCropGeometry(from, target, progress));
-      animation = progress < 1 ? win.requestAnimationFrame(step) : 0;
-    };
+    let elapsed = 0;
     draw(from);
-    animation = win.requestAnimationFrame(step);
+    animation = ctx.frame(dt => {
+      if (disposed) return false;
+      elapsed += dt;
+      const progress = Math.min(1, elapsed/(1000*current.transition));
+      draw(blendCropGeometry(from, target, progress));
+      if (progress >= 1) {
+        animation = undefined;
+        return false;
+      }
+    });
   }
   replay.addEventListener('click', () => {
     const opposite = {...current,mode:current.mode === 'upper' ? 'full' : 'upper'};
@@ -4240,18 +4242,27 @@ function mountWorkbenchImport({ ctx, t, chooseFolder, chooseZip, folderInput, zi
   };
 }
 
-function mountWorkbenchLibrary({grid, search, sort, countLabel, clearAll, el, t, zh, readState, actions}) {
+function mountWorkbenchLibrary({grid, search, filter, sort, countLabel, clearAll, el, t, zh, readState, actions}) {
   const doc = grid.ownerDocument;
   const bongoModeNames = {
     standard: ['键鼠', 'Mouse+KB'],
     keyboard: ['键盘', 'Keyboard'],
     gamepad: ['手柄', 'Gamepad'],
   };
+  // Reuse the card and its decoded thumbnail while filtering the same list.
+  const cards = new WeakMap();
+  function updateClearButton() {
+    const {state} = readState();
+    const filtering = Boolean(search.value.trim() || filter.value);
+    clearAll.disabled = state.busy || state.builds.length < 2 || filtering;
+    clearAll.title = filtering ? t('清除筛选后可清空旧打包', 'Clear filters to remove old packs') : '';
+  }
   function renderGrid() {
     const {state, initialized, startupFailed, editingId} = readState();
     grid.replaceChildren();
     countLabel.textContent = initialized ? String(state.builds.length) : '—';
-    clearAll.disabled = state.busy || state.builds.length < 2;
+    filter.hidden = !filter.value && new Set(state.builds.map(b => b.kind)).size < 2;
+    updateClearButton();
     if (!initialized) {
       const empty = el('div', 'l2d-empty');
       empty.append(el('strong', null, startupFailed ? t('暂时无法读取模型包', 'Could not load packs') : t('正在读取模型包…', 'Loading packs…')));
@@ -4266,26 +4277,38 @@ function mountWorkbenchLibrary({grid, search, sort, countLabel, clearAll, el, t,
     }
     if (!state.builds.length) {
       const empty = el('div', 'l2d-empty');
-      empty.append(el('span', 'l2d-empty-mark', '◇'), el('strong', null, t('让一个新形象来到这里', 'Make room for a new figure')),
+      empty.append(el('span', 'l2d-empty-mark', '◇'), el('strong', null, t('还没有模型包', 'No packs yet')),
         el('p', null, t('从上方导入模型，打包后即可安装。', 'Import a model above, then pack and install it.')));
       grid.append(empty);
       return;
     }
     const installedId = state.installed?.buildId;
     const query = search.value.trim().toLocaleLowerCase();
-    const builds = state.builds.filter(b => [b.id, b.nameZh, b.nameEn].some(value => String(value || '').toLocaleLowerCase().includes(query)));
+    const builds = state.builds.filter(b => (!filter.value || b.kind === filter.value)
+      && (!query || [b.id, b.packId, b.kind, b.nameZh, b.nameEn].some(value => String(value || '').toLocaleLowerCase().includes(query))));
+    if (query || filter.value) countLabel.textContent = `${builds.length} / ${state.builds.length}`;
     builds.sort((a, b) => sort.value === 'name' ? String(a.nameZh || a.nameEn || a.id).localeCompare(String(b.nameZh || b.nameEn || b.id), zh ? 'zh' : 'en') : b.at - a.at);
     if (!builds.length) {
       const empty = el('div', 'l2d-empty');
       empty.append(el('strong', null, t('没有匹配的模型包', 'No matching packs')));
-      const reset = el('button', 'l2d-btn sm', t('清除搜索', 'Clear search'));
+      const reset = el('button', 'l2d-btn sm', filter.value ? t('清除筛选', 'Clear filters') : t('清除搜索', 'Clear search'));
       reset.type = 'button';
-      reset.addEventListener('click', () => { search.value = ''; renderGrid(); search.focus(); });
+      reset.addEventListener('click', () => { search.value = ''; filter.value = ''; renderGrid(); search.focus(); });
       empty.append(reset); grid.append(empty);
     }
     const kindLabels = new Map([['live2d', 'Live2D'], ['bongocat', 'BongoCat']]);
     for (const b of builds) {
+      const cached = cards.get(b);
+      if (cached && cached.classList.contains('installed') === (installedId === b.id)) {
+        cached.classList.toggle('selected', editingId === b.id);
+        for (const button of cached.querySelectorAll('button')) button.disabled = state.busy;
+        const binding = cached.querySelector('.l2d-card-binding');
+        if (binding) actions.paintBinding(binding);
+        grid.append(cached);
+        continue;
+      }
       const card = el('article', 'l2d-card l2d-model-card' + (installedId === b.id ? ' installed' : '') + (editingId === b.id ? ' selected' : ''));
+      cards.set(b, card);
       card.dataset.id = b.id;
       const shown = (zh ? b.nameZh : b.nameEn) || b.nameZh || b.nameEn || b.id.replace(/(-\d{6,})+$/, '');
       if (b.thumb) {
@@ -4295,8 +4318,8 @@ function mountWorkbenchLibrary({grid, search, sort, countLabel, clearAll, el, t,
         preview.setAttribute('aria-haspopup','dialog');
         preview.addEventListener('click', () => actions.cover(b, shown));
         const img = doc.createElement('img');
+        img.alt = ''; img.loading = 'lazy'; img.decoding = 'async'; img.width = 160; img.height = 88;
         img.src = b.thumb;
-        img.alt = ''; img.loading = 'lazy'; img.width = 160; img.height = 88;
         preview.append(img); card.append(preview);
       } else {
         card.appendChild(el('div', 'empty', t('无封面', 'no cover')));
@@ -4306,7 +4329,7 @@ function mountWorkbenchLibrary({grid, search, sort, countLabel, clearAll, el, t,
       const info = el('div', 'l2d-card-info');
       const titleEl = el('button', 'title', shown);
       titleEl.addEventListener('click', () => { if (!state.busy) actions.edit(b, 'button.title'); });
-      titleEl.title = b.id;
+      titleEl.title = b.packId || b.id;
       info.appendChild(titleEl);
       const metaRow = el('div', 'l2d-card-meta');
       const modePair = b.kind === 'bongocat' && b.bongoMode ? bongoModeNames[b.bongoMode] : null;
@@ -4365,11 +4388,13 @@ function mountWorkbenchLibrary({grid, search, sort, countLabel, clearAll, el, t,
   }
 
   search.addEventListener('input', renderGrid);
+  filter.addEventListener('change', renderGrid);
   sort.addEventListener('change', renderGrid);
   return {
-    render:renderGrid,
+    render:renderGrid, updateClearButton,
     dispose() {
       search.removeEventListener('input', renderGrid);
+      filter.removeEventListener('change', renderGrid);
       sort.removeEventListener('change', renderGrid);
     },
   };
@@ -5255,7 +5280,7 @@ function settingsForm(ctx, cfg, { autosave = false, onNotice, onSaved, isDispose
     performanceSettings?.showSync(status.textContent);
     try {
       await ctx.invoke('performanceSync', []);
-      await reloadFigurePrefix(ctx);
+      await refreshFigureTools(ctx);
       toolSyncPending = false;
       performanceSettings?.showSync();
       return true;
@@ -5443,6 +5468,7 @@ export default {
         });
 
         const shell = el('section', 'l2d-sheet');
+        shell.lang = zh ? 'zh' : 'en';
         holdFigurePanelPaint(shell);
         const header = el('header', 'l2d-header l2d-panel-version');
         header.setAttribute('aria-label',t('模型工坊操作','Figure workshop actions'));
@@ -5606,7 +5632,7 @@ export default {
           const packs = staged?.packs ?? [];
           const count = models.length + packs.length;
           const names = [...models.map(m => m.title), ...packs.map(p => (zh ? p.nameZh : p.nameEn) || p.id)];
-          sourceTitle.textContent = count ? names.slice(0, 3).join('、') + (count > 3 ? t(` 等 ${count} 项`, ` and ${count - 3} more`) : '') : t('拖入模型文件夹或 ZIP', 'Drop a model folder or ZIP');
+          sourceTitle.textContent = count ? names.slice(0, 3).join('、') + (count > 3 ? t(` 等 ${count} 项`, ` and ${count - 3} more`) : '') : t('拖入模型文件夹或 ZIP', 'Drop a folder or ZIP');
           sourceTitle.title = names.join('\n');
           const submission = currentSubmission();
           const aiHint = submission?.error ? t('提交失败 · 可重新提交分析', 'Submission failed · Retry analysis')
@@ -5614,7 +5640,7 @@ export default {
               : submission.waiting?.length ? t('已交给 Coo · 在「进展与结果」查看', 'Sent to Coo · See Progress & results')
                 : t('方案已生成 · 在「进展与结果」查看', 'Proposal ready · See Progress & results');
           sourceHint.textContent = sourceFeedback || (!count
-            ? t('支持 Live2D、BongoCat 和 Coo 形象包 · 可粘贴', 'Live2D, BongoCat and Coo figure packs. Paste is supported.')
+            ? t('支持 Live2D、BongoCat 和 Coo 形象包 · 可粘贴', 'Live2D, BongoCat or Coo packs. You can also paste.')
             : stagedWorkflow(staged).mode === 'ai' ? aiHint
                 : installedSources.size === count ? t('已安装 · 在「进展与结果」继续', 'Installed · Continue in Progress & results')
                 : completed.size === count ? t('已加入模型包列表，可编辑或安装', 'Added to packs; edit or install')
@@ -5692,6 +5718,13 @@ export default {
         search.classList.add('l2d-search');
         search.type = 'search'; search.placeholder = t('搜索模型包', 'Search packs');
         search.setAttribute('aria-label', search.placeholder);
+        search.title = t('搜索名称、模型 ID 或类型', 'Search by name, model ID or type');
+        const filter = el('select', 'l2d-input l2d-type-filter');
+        filter.setAttribute('aria-label', t('模型类型', 'Model type'));
+        for (const [value, label] of [['', t('全部类型', 'All types')], ['live2d', 'Live2D'], ['bongocat', 'BongoCat']]) {
+          const option = el('option', null, label); option.value = value; filter.append(option);
+        }
+        countLabel.setAttribute('aria-live', 'polite');
         const sort = el('select', 'l2d-input l2d-sort');
         sort.setAttribute('aria-label', t('排序', 'Sort'));
         for (const [value, label] of [['new', t('最近添加', 'Newest')], ['name', t('按名称', 'Name')]]) {
@@ -5699,7 +5732,7 @@ export default {
         }
         const clearAll = el('button', 'l2d-btn sm quiet', t('清空旧打包', 'Clear old packs'));
         const libraryTools = el('div', 'l2d-library-tools');
-        libraryTools.append(search, sort, clearAll, settingsButton);
+        libraryTools.append(search, filter, sort, clearAll, settingsButton);
         head.append(libraryTitle, libraryTools);
         const runtimeBanner = el('div', 'l2d-runtime-banner');
         runtimeBanner.hidden = true;
@@ -5707,37 +5740,67 @@ export default {
         const runtimeBannerBtn = el('button', 'l2d-btn sm primary', t('一键更新运行时', 'Update runtimes'));
         runtimeBannerBtn.type = 'button';
         runtimeBanner.append(runtimeBannerText, runtimeBannerBtn);
-        async function refreshRuntimeBanner() {
-          const info = await ctx.invoke('installedRuntimeStatus', []).catch(() => null);
-          if (disposed) return;
-          const count = Array.isArray(info?.outdated) ? info.outdated.length : 0;
-          runtimeBanner.hidden = count === 0;
-          runtimeBannerBtn.disabled = state.busy || count === 0;
-          if (count > 0) {
-            const names = info.outdated.slice(0, 3).map(x => (zh ? x.nameZh : x.nameEn) || x.id).join('、');
+        runtimeBannerText.setAttribute('role', 'status');
+        let scanSeq = 0, scanKey, scanning = false, scanFailed = false, updateIds = [];
+        function paintRuntimeButton() {
+          runtimeBannerBtn.disabled = state.busy || scanning || (!scanFailed && !updateIds.length);
+          runtimeBannerBtn.textContent = scanning ? t('检查中…', 'Checking…')
+            : scanFailed ? t('重新检查', 'Retry check')
+            : t('一键更新运行时', 'Update runtimes');
+        }
+        function showRuntimeStatus(info) {
+          scanning = false;
+          scanFailed = Boolean(info?.scanError);
+          const items = Array.isArray(info?.outdated) ? info.outdated : [];
+          updateIds = items.map(x => x.id);
+          runtimeBanner.hidden = !scanFailed && !items.length;
+          if (scanFailed) {
+            runtimeBannerText.textContent = t('无法检查已装形象。', 'Could not check installed figures. ') + info.scanError;
+          } else if (items.length) {
+            const names = items.slice(0, 3).map(x => (zh ? x.nameZh : x.nameEn) || x.id).join(zh ? '、' : ', ');
+            const version = info.currentVersion || FIGURE_UI_VERSION;
             runtimeBannerText.textContent = t(
-              `检测到 ${count} 个已装形象可无损升级运行时（${names}${count > 3 ? ' 等' : ''}），保留模型与装扮设置不变。`,
-              `${count} installed figure(s) (${names}${count > 3 ? ', …' : ''}) can update their runtime without changing models or settings.`,
-            );
+              `${items.length} 个形象可更新至 ${version}（${names}${items.length > 3 ? ' 等' : ''}）。保留模型和装扮，更新前自动备份。`,
+              `Update ${items.length} figure(s) to ${version} (${names}${items.length > 3 ? ', …' : ''}). Models and outfits are kept. A backup is made first.`);
+          }
+          paintRuntimeButton();
+        }
+        async function refreshRuntimeBanner(force = false) {
+          if (disposed) return;
+          const key = JSON.stringify([state.figuresDir, state.installed?.target, state.installed?.at]);
+          if (!force && scanKey === key) return;
+          scanKey = key;
+          const seq = ++scanSeq;
+          scanning = true;
+          paintRuntimeButton();
+          try {
+            const info = await ctx.invoke('installedRuntimeStatus', []);
+            if (!disposed && seq === scanSeq) showRuntimeStatus(info);
+          } catch (error) {
+            if (!disposed && seq === scanSeq) showRuntimeStatus({scanError: text(error)});
           }
         }
         runtimeBannerBtn.addEventListener('click', async () => {
-          if (state.busy) return;
-          runtimeBannerBtn.disabled = true;
+          if (state.busy || scanning) return;
+          if (scanFailed) return refreshRuntimeBanner(true);
+          if (!updateIds.length) return;
+          const seq = ++scanSeq;
           setBusy(true, t('更新已装形象运行时…', 'Updating installed runtimes…'));
           try {
-            const res = await ctx.invoke('refreshInstalledRuntimes', []);
+            const res = await ctx.invoke('refreshInstalledRuntimes', [updateIds]);
             if (disposed) return;
             const n = Array.isArray(res?.updated) ? res.updated.length : 0;
-            ui.toast(t(`已更新 ${n} 个形象的运行时，正在穿戴的形象切换一次装扮即可生效`, `Updated ${n} figure runtime(s). Switch figures once if currently worn.`), 'ok');
+            ui.toast(t(`已更新 ${n} 个形象。正在使用的形象切换一次即可生效。`, `Updated ${n} figure(s). Switch away and back to reload the current figure.`), 'ok');
             log.append(t(`运行时已更新 · ${n} 个已装形象`, `Updated runtime · ${n} installed figure(s)`), 'ok');
-            await refreshRuntimeBanner();
+            if (seq === scanSeq) showRuntimeStatus(res);
           } catch (e) {
-            if (!disposed) ui.toast(t('运行时更新失败：', 'Runtime update failed: ') + text(e), 'bad');
-          } finally {
-            setBusy(false);
-            runtimeBannerBtn.disabled = state.busy;
-          }
+            if (!disposed) {
+              const reason = t('运行时更新中断，已完成的形象会保留。', 'Update interrupted. Completed updates are kept. ') + text(e);
+              ui.toast(reason, 'bad');
+              log.append(reason, 'bad');
+              await refreshRuntimeBanner(true);
+            }
+          } finally { setBusy(false); }
         });
 
         const dashboard = el('div', 'l2d-workbench-tools');
@@ -5929,8 +5992,7 @@ export default {
         /** 忙碌时：转圈 + 一条来回走的进度线 + 秒数。 */
         let ticker = null;
         function stopTicker() {
-          if (ticker?.dispose) ticker.dispose();
-          else if (ticker) win.clearInterval(ticker);
+          ticker?.dispose();
           ticker = null;
         }
         let startedAt = 0;
@@ -5948,7 +6010,8 @@ export default {
           paintNotice();
           ctx.root.setAttribute('aria-busy', String(on));
           for (const b of [chooseFolder, chooseZip, settingsButton]) b.disabled = locked;
-          clearAll.disabled = locked || state.builds.length < 2;
+          paintRuntimeButton();
+          library.updateClearButton();
           dropZone.setAttribute('aria-disabled', String(locked));
           const count = (staged?.models?.length || 0) + (staged?.packs?.length || 0);
           paintImportButtons(count);
@@ -5960,8 +6023,7 @@ export default {
             startedAt = performance.now();
             if (base) busyLabel(base);
             stopTicker();
-            ticker = ctx.interval ? ctx.interval(() => { if (state.busy) busyLabel(base); }, 250)
-              : win.setInterval(() => { if (state.busy) busyLabel(base); }, 250);
+            ticker = ctx.interval?.(() => { if (state.busy) busyLabel(base); }, 250);
           } else {
             stopTicker();
             status.classList.remove('busy');
@@ -5989,7 +6051,7 @@ export default {
         function paint() {
           if (!state.busy && modal && !state.builds.some(b => b.id === editingId)) closeEdit();
           if (!state.busy) paintStatus();
-          renderGrid(); void refreshRuntimeBanner();
+          renderGrid();
         }
 
         async function deletePack(id) {
@@ -6016,7 +6078,7 @@ export default {
         }
 
         const library = mountWorkbenchLibrary({
-          grid, search, sort, countLabel, clearAll, el, t, zh,
+          grid, search, filter, sort, countLabel, clearAll, el, t, zh,
           readState: () => ({state, initialized, startupFailed, editingId}),
           actions: {
             retry:startWorkbench, cover:popups.openCover, edit:openEdit, remove:deletePack,
@@ -6026,9 +6088,11 @@ export default {
         });
         const renderGrid = library.render;
 
+        let listSeq = 0;
         async function refresh() {
+          const seq = ++listSeq;
           const r = await ctx.invoke('list', []);
-          if (disposed) return;
+          if (disposed || seq !== listSeq) return;
           state.builds = r.builds ?? [];
           state.browserBuildId = r.browserBuildId;
           state.installed = r.installed ?? null;
@@ -6040,6 +6104,7 @@ export default {
           }
           initialized = true;
           paint();
+          void refreshRuntimeBanner();
         }
 
         function forgetRemovedPacks() {
@@ -6189,7 +6254,7 @@ export default {
             let timer, stopped = false;
             const watcher = {
               browser: true,
-              dispose() { stopped = true; win.clearTimeout(timer); },
+              dispose() { stopped = true; timer?.dispose(); },
             };
             bindingEditor = watcher;
             const poll = async () => {
@@ -6198,7 +6263,7 @@ export default {
                 const result = await ctx.invoke('manualBrowserStatus', [opened.token]);
                 if (stopped || disposed) return;
                 if (result.status === 'open') {
-                  timer = win.setTimeout(poll, 1400);
+                  timer = ctx.timeout(poll, 1400);
                   return;
                 }
                 if (result.status === 'saved') {
@@ -6210,7 +6275,7 @@ export default {
               }
               if (bindingEditor === watcher) { bindingEditor = null; markBrowserEditor(); }
             };
-            timer = win.setTimeout(poll, 1400);
+            timer = ctx.timeout(poll, 1400);
           }
           catch (error) { if (!disposed && !ctx.signal?.aborted) ui.toast(text(error),'bad'); }
           finally {
@@ -6277,7 +6342,7 @@ export default {
           editReturnFocus = focusSelector;
           cropEditor?.dispose();
           const framing = cropEditor = d.crop ? createCropEditor({
-            doc, t, initial:d.crop,
+            ctx, doc, t, initial:d.crop,
             loadCover:() => ctx.invoke('cropPreview', [b.id]),
           }) : null;
           const gaze = d.gaze && d.tunable !== false ? normalizeGazeConfig(d.gaze) : null;
@@ -7061,16 +7126,18 @@ export default {
         pack.addEventListener('click', () => buildSources());
         installNow.addEventListener('click', () => buildSources(true));
         clearAll.addEventListener('click', async () => {
-          if (state.busy) return;
+          if (state.busy || clearAll.disabled) return;
+          const shownBuilds = state.builds;
+          const removeCount = shownBuilds.length - 1;
           const ok = await ui.confirm({
             title: t('清空旧打包？', 'Clear old packs?'),
-            body: t('保留最新一份，其余打包目录直接删除。已安装的形象不受影响。', 'Keeps the newest pack; installed figures stay.'),
+            body: t(`保留最新一份，删除其余 ${removeCount} 份打包。已安装的形象不受影响。`, `Keep the newest pack and delete the other ${removeCount}. Installed figures stay.`),
             danger: true,
           });
-          if (!ok || disposed || state.busy) return;
+          if (!ok || disposed || state.busy || clearAll.disabled || shownBuilds !== state.builds) return;
           setBusy(true, t('清理…', 'Clearing…'));
           try {
-            const r = await ctx.invoke('clearAll', []);
+            const r = await ctx.invoke('clearAll', [shownBuilds.map(build => build.id)]);
             if (disposed) return;
             state.builds = r.builds ?? [];
             forgetRemovedPacks();
@@ -7087,8 +7154,7 @@ export default {
         });
 
         function stopResume() {
-          if (resumeHandle?.dispose) resumeHandle.dispose();
-          else if (resumeHandle) win.clearInterval(resumeHandle);
+          resumeHandle?.dispose();
           resumeHandle = null;
         }
         async function pollResume() {
@@ -7125,7 +7191,7 @@ export default {
               resuming = true;
               resumePhase = Object.keys(initial.steps ?? {}).find(key => initial.steps[key].phase === 'loading');
               setBusy(true, t('后台任务处理中…', 'Background task running…'));
-              resumeHandle = ctx.interval ? ctx.interval(pollResume, 800) : win.setInterval(pollResume, 800);
+              resumeHandle = ctx.interval(pollResume, 800);
             } else {
               setBusy(false);
               const imported = await ctx.invoke('takeDesktopImport', []).catch(() => null);
@@ -7141,7 +7207,7 @@ export default {
             if (transient && attempt < 20) {
               if (!attempt) setBusy(true, t('正在等待扩展恢复…', 'Waiting for the extension…'));
               const retry = () => void initialize(attempt + 1, true);
-              startupTimer = ctx.timeout ? ctx.timeout(retry, 1000) : win.setTimeout(retry, 1000);
+              startupTimer = ctx.timeout(retry, 1000);
               return;
             }
             startupFailed = true;
@@ -7164,8 +7230,7 @@ export default {
           if (disposed) return;
           disposed = true;
           stopWatchingStyles();
-          if (startupTimer?.dispose) startupTimer.dispose();
-          else if (startupTimer != null) win.clearTimeout(startupTimer);
+          startupTimer?.dispose();
           stopTicker();
           stopResume();
           assistTimer?.dispose?.();

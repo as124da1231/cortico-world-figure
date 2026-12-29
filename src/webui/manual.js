@@ -233,7 +233,7 @@ async function openBindingEditor(ctx,method,args,onSaved,onClosed) {
       const index=saveStages.findIndex(([stage])=>stage===progress?.stage);
       if(index>saveStage){saveStage=index;paintSaveProgress();}
     }catch{}finally{
-      if(alive()&&saving&&sequence===saveSequence)saveProgressTimer=win.setTimeout(()=>void pollSaveProgress(sequence),450);
+      if(alive()&&saving&&sequence===saveSequence)saveProgressTimer=ctx.timeout(()=>void pollSaveProgress(sequence),450);
     }
   }
   const syncControls=()=>{
@@ -266,7 +266,7 @@ async function openBindingEditor(ctx,method,args,onSaved,onClosed) {
     syncPreviewMode();
   };
   const setPreviewBusy=busy=>{gallery.setAttribute('aria-busy',String(busy));gallery.classList.toggle('is-pending',busy);};
-  const stopPreviewUpdates=()=>{serial++;win.clearTimeout(previewTimer);setPreviewBusy(false);};
+  const stopPreviewUpdates=()=>{serial++;previewTimer?.dispose();setPreviewBusy(false);};
   const sessionError=message=>/编辑已过期|编辑已取消|模型素材已变化|形象包已变化|原打包产物已移除|editor session ended/.test(message);
   const expireSession=message=>{
     sessionValid=false;stopPreviewUpdates();retry.hidden=true;hint.textContent=message;syncControls();paintSelection();
@@ -335,7 +335,7 @@ async function openBindingEditor(ctx,method,args,onSaved,onClosed) {
     syncControls();
   };
   const alive=()=>!closed&&!ctx.signal?.aborted;
-  const release=()=>{if(closed)return;closed=true;win.clearInterval(leaseTimer);win.clearTimeout(saveProgressTimer);closeGroupDialog?.();discardPrompt?.dispose();previewDialog?.dispose();leave?.dispose?.();ctx.signal?.removeEventListener('abort',release);stopPreviewUpdates();listResize?.disconnect();studio?.dispose();gallery.replaceChildren();modal.close();modal.remove();onClosed?.();const token=data?.token||requestedToken;if(token&&!ctx.signal?.aborted)ctx.invoke('manualClose',[token]).catch(()=>{});previous?.focus?.({preventScroll:true});};
+  const release=()=>{if(closed)return;closed=true;leaseTimer?.dispose();saveProgressTimer?.dispose();closeGroupDialog?.();discardPrompt?.dispose();previewDialog?.dispose();leave?.dispose?.();ctx.signal?.removeEventListener('abort',release);stopPreviewUpdates();listResize?.disconnect();studio?.dispose();gallery.replaceChildren();modal.close();modal.remove();onClosed?.();const token=data?.token||requestedToken;if(token&&!ctx.signal?.aborted)ctx.invoke('manualClose',[token]).catch(()=>{});previous?.focus?.({preventScroll:true});};
   const requestClose=async()=>{
     if(closed||saving||discardPrompt)return;
     if(dirty){discardPrompt=bindingDiscardPrompt(modal,zh);const accepted=await discardPrompt.result;discardPrompt=null;if(!accepted||!alive())return;}
@@ -366,9 +366,9 @@ async function openBindingEditor(ctx,method,args,onSaved,onClosed) {
       : page==='actions'
       ? (resource?t('单项试看 · ','Single effect · ')+resource.title:current?label(word)+' · '+[current.resource,...(current.overlays||[])].map(id=>data.resources.find(r=>r.id===id)?.title).join(' ＋ '):t('通用表现','Generic behavior'))
       : g?wardrobeGroupName(g)+' · '+(wardrobeAudition?t('试看 ','Previewing ')+resource.title:t('预览 ','Preview ')+wardrobePickName(g)):t('当前装扮','Current appearance');
-    const generation=++serial;win.clearTimeout(previewTimer);retry.hidden=true;setPreviewBusy(true);
+    const generation=++serial;previewTimer?.dispose();retry.hidden=true;setPreviewBusy(true);
     hint.textContent=studio?description:t('正在生成对照图，可以继续编辑。','Generating comparison. You can keep editing.');
-    previewTimer=win.setTimeout(async()=>{
+    previewTimer=ctx.timeout(async()=>{
       try{
         if(studio){
           await studio.play(request);
@@ -1549,7 +1549,7 @@ async function openBindingEditor(ctx,method,args,onSaved,onClosed) {
       try{await onSaved?.(result);}catch{ctx.ui.toast(t('绑定已保存，模型包列表刷新失败，请稍后重新打开页面','Bindings saved; the pack list could not refresh. Reopen the page later.'),'bad');}
     }
     catch(error){if(alive()){const message=String(error.message||error);if(sessionError(message))expireSession(message);else hint.textContent=message;ctx.ui.toast(message,'bad');}}
-    finally{win.clearTimeout(saveProgressTimer);saving=false;skippingImages=false;if(alive()){syncControls();paintSelection();}}
+    finally{saveProgressTimer?.dispose();saving=false;skippingImages=false;if(alive()){syncControls();paintSelection();}}
   };
   retry.onclick=play;
   syncControls();
@@ -1588,7 +1588,7 @@ async function openBindingEditor(ctx,method,args,onSaved,onClosed) {
     changed();heading.querySelector('.l2d-modal-sub').textContent=data.title;paintTargets();paintResources();
     if(data.truncated||data.warnings?.length)right.prepend(el('p','l2d-bind-empty',t('部分资源未能读取，列表可能不完整','Some resources could not be read; the list may be incomplete')));
     if(data.truncated)hint.textContent=t('资源扫描不完整，请核对模型内容','Resource scan is incomplete; check the model');
-    if(!studio)leaseTimer=win.setInterval(()=>{if(alive()&&sessionValid)ctx.invoke('manualKeepAlive',[data.token]).catch(error=>{const message=String(error.message||error);if(alive()&&sessionError(message))expireSession(message);});},60000);
+    if(!studio)leaseTimer=ctx.interval(()=>{if(alive()&&sessionValid)ctx.invoke('manualKeepAlive',[data.token]).catch(error=>{const message=String(error.message||error);if(alive()&&sessionError(message))expireSession(message);});},60000);
     loadPreview();
   }catch(error){if(alive())hint.textContent=String(error.message||error);}
   return {

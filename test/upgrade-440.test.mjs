@@ -256,6 +256,12 @@ test('editPack syncs placement/groundShadow and world panel refreshInstalledRunt
   assert.equal(beforeScan.outdated.length, 1);
   assert.equal(beforeScan.outdated[0].id, 'my-avatar');
 
+  const empty = await ui.invoke('workbench', 'refreshInstalledRuntimes', [[]]);
+  assert.deepEqual(empty.updated, []);
+  assert.equal(empty.outdated.length, 1);
+  await assert.rejects(ui.invoke('workbench', 'refreshInstalledRuntimes', [null]), /列表无效/);
+  await assert.rejects(ui.invoke('workbench', 'clearAll', [['not-the-current-list']]), /列表已变化/);
+
   const profileBeforeRefresh = await readFile(join(packDir, 'models', 'my-avatar', 'profile.js'), 'utf8');
   const res = await ui.invoke('workbench', 'refreshInstalledRuntimes', []);
   assert.deepEqual(res.updated, ['my-avatar']);

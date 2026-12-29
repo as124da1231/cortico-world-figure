@@ -1,5 +1,5 @@
 // The editor applies the runtime crop geometry to a small, transparent still.
-function createCropEditor({doc, t, initial, loadCover}) {
+function createCropEditor({ctx, doc, t, initial, loadCover}) {
   const win = doc.defaultView;
   const defaults = BODY_CROP_DEFAULT;
   let current = normalizeBodyCrop(initial);
@@ -118,7 +118,7 @@ function createCropEditor({doc, t, initial, loadCover}) {
   el.append(controls);
 
   let extent = [98,38,222,floor], head = [160,38];
-  let displayed, animation = 0, loading = false, disposed = false;
+  let displayed, animation, loading = false, disposed = false;
   function updateControls() {
     for (const [key, buttons] of selectors) {
       for (const [value, node] of buttons) node.setAttribute('aria-pressed', String(value === current[key]));
@@ -162,27 +162,29 @@ function createCropEditor({doc, t, initial, loadCover}) {
     bubble.setAttribute('transform', `translate(${head[0]} ${head[1] + geometry.shift - 6})`);
   }
   function cancelAnimation() {
-    if (animation) win.cancelAnimationFrame(animation);
-    animation = 0;
+    animation?.dispose();
+    animation = undefined;
   }
   function updatePreview(animate = false, from = displayed) {
     cancelAnimation();
     const target = cropGeometry(extent, current, floor);
     const reduceMotion = win.matchMedia?.('(prefers-reduced-motion: reduce)').matches;
-    if (!animate || !from || !current.transition || reduceMotion || !win.requestAnimationFrame) {
+    if (!animate || !from || !current.transition || reduceMotion || !ctx.frame) {
       draw(target);
       return;
     }
-    let start;
-    const step = time => {
-      if (disposed) return;
-      start ??= time;
-      const progress = Math.min(1, (time-start)/(1000*current.transition));
-      draw(blendCropGeometry(from, target, progress));
-      animation = progress < 1 ? win.requestAnimationFrame(step) : 0;
-    };
+    let elapsed = 0;
     draw(from);
-    animation = win.requestAnimationFrame(step);
+    animation = ctx.frame(dt => {
+      if (disposed) return false;
+      elapsed += dt;
+      const progress = Math.min(1, elapsed/(1000*current.transition));
+      draw(blendCropGeometry(from, target, progress));
+      if (progress >= 1) {
+        animation = undefined;
+        return false;
+      }
+    });
   }
   replay.addEventListener('click', () => {
     const opposite = {...current,mode:current.mode === 'upper' ? 'full' : 'upper'};

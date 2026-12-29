@@ -512,6 +512,10 @@ async function startStudio() {
     root: studioRoot,
     language: document.documentElement.lang,
     studio: createStudioPreview(),
+    timeout(fn, ms) {
+      const id = window.setTimeout(fn, ms);
+      return {dispose: () => window.clearTimeout(id)};
+    },
     ui: { toast: showStudioToast },
     stageDraft(value) {
       const update = staged = { revision: ++revision, draft: value };

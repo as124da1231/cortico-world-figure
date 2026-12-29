@@ -1,5 +1,41 @@
 import { maskBufferCount } from './role-values.js';
 
+/**
+ * Compare the host's elapsed time with actual tick arrivals. A GPU stall can
+ * block delivery after drawModel returns. Only skip a late tick if the last
+ * step was expensive or messages are arriving in a burst. A hidden window,
+ * paused clock or capture starts fresh. Never skip more than 60 ms of draws.
+ */
+export function createDrawBudget() {
+  let lastStart, lag, work, skipped;
+  function reset() {
+    lastStart = undefined;
+    lag = work = skipped = 0;
+  }
+  reset();
+  return {
+    reset,
+    begin(dt, now) {
+      const interval = dt * 1000;
+      const elapsed = lastStart === undefined ? interval : now - lastStart;
+      lastStart = now;
+      if (!(interval > 0) || elapsed < 0 || elapsed >= 180) {
+        reset();
+        return true;
+      }
+      lag = Math.max(0, Math.min(75, lag + elapsed - interval));
+      const overloaded = work > interval * 0.7 || elapsed < interval * 0.65;
+      if (overloaded && lag >= interval && skipped + interval <= 60) {
+        skipped += interval;
+        return false;
+      }
+      skipped = 0;
+      return true;
+    },
+    end(now) { work = lastStart === undefined ? 0 : now - lastStart; },
+  };
+}
+
 /** Prefer packed masks; on allocation failure use one reusable high-precision
  * mask, then reduce its resolution. Never continue with incomplete buffers. */
 export function createAdaptiveRenderer(model, gl, width, height, {strict = false, maskSize = 512} = {}) {

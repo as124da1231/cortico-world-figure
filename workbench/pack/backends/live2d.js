@@ -27,7 +27,7 @@ import {
 } from '../sdk/framework.js';
 import { SHADERS } from '../sdk/shaders.js';
 import { bubbleMouthPose, roleValue } from './role-values.js';
-import { createAdaptiveRenderer, resizeMaskBuffers } from './render-config.js';
+import { createAdaptiveRenderer, createDrawBudget, resizeMaskBuffers } from './render-config.js';
 import { createFigureVoicePlayback, createVoiceMouthEnvelope } from './voice-playback.js';
 import { graphicsLimits, displayPixels, resolutionPlan, texturePlan } from './render-quality.js';
 import { createNativeActions, applyNativeValues, captureMotionLocks } from './native-actions.js';
@@ -1812,32 +1812,34 @@ export async function createLive2DBody(base, opts, entry) {
   }
 
   const step = body.step.bind(body);
+  const budget = createDrawBudget();
+  const clock = doc.defaultView.performance;
   body.step = (dt, draw = true) => {
     if (!renderFailure) {
       const delta = Number.isFinite(dt) && dt > 0 ? dt : 0;
+      const start = clock.now();
       if (texturesReady) performancePlayback?.poll();
-      const l = body.layout?.();
-      const activeAudioOrPerf = Boolean(
-        voicePlayback?.level?.() != null
-        || (body.talkLevel ?? 0) > 0.01
-        || performancePlayback?.isActive?.()
-        || native?.isActive?.()
-      );
-      if (l?.moving || l?.busy || l?.pressing || activeAudioOrPerf) wakeFromIdleThrottle();
-      else idleQuietSec += delta;
-
       let effectiveDraw = draw;
-      if (draw && idleThrottleEnabled && !opts.preview && idleQuietSec >= 45) {
-        idleThrottleAccum += delta;
-        if (idleThrottleAccum < 1 / 15) effectiveDraw = false;
-        else idleThrottleAccum = 0;
-      } else {
-        idleThrottleAccum = 0;
+      if (idleThrottleEnabled && !opts.preview) {
+        const active = body.isActive() || (body.talkLevel ?? 0) > 0.01
+          || performancePlayback?.isActive?.() || native?.isActive?.() || voicePlayback?.level?.() != null;
+        if (active) wakeFromIdleThrottle();
+        else idleQuietSec += delta;
+        if (draw && idleQuietSec >= 45) {
+          idleThrottleAccum += delta;
+          if (idleThrottleAccum + 1e-9 < 1 / 15) effectiveDraw = false;
+          else idleThrottleAccum = Math.max(0, idleThrottleAccum - 1 / 15);
+        } else idleThrottleAccum = 0;
       }
 
+      // Captures, previews and initial measurements must render synchronously.
+      const paced = effectiveDraw && !opts.preview && texturesReady && Boolean(wardrobeBaseline);
+      if (paced) effectiveDraw = budget.begin(delta, start);
+      else budget.reset();
       elapsedBetweenDraws = Math.min(0.1, elapsedBetweenDraws + delta);
       updateCrop(delta);
       step(dt, effectiveDraw);
+      if (paced) budget.end(clock.now());
     }
     if (renderFailure) {
       // Coo switches to its built-in figure when a running body reports an error.
@@ -1951,6 +1953,7 @@ export async function createLive2DBody(base, opts, entry) {
   applyControlScheme(initialScheme);
 
   body.setScheme = async (id) => {
+    budget.reset();
     wakeFromIdleThrottle();
     const scheme = resolveScheme(id);
     selectEmotionStyle(effectForScheme(scheme));

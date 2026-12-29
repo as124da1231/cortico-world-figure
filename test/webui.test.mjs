@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import { JSDOM } from 'jsdom';
+import { panelTimers } from './panel-timers.mjs';
 import panel from '../dist/webui.js';
 import { VOICE_PROVIDERS } from '../src/voice-catalog.mjs';
 
@@ -21,14 +22,16 @@ async function mount(t, opts = {}) {
   const guards = [];
   let ack = opts.ack ?? false;
   const root = document.querySelector('main');
+  const timers = panelTimers(dom.window);
   const ctx = {
     root, language: opts.language ?? 'zh',
     signal: opts.signal,
     notifyOnUnmount: opts.notifyOnUnmount,
     pickPath: opts.pickPath,
-    interval: opts.interval,
-    timeout: opts.timeout,
-    refresh: opts.refresh,
+    interval: opts.interval ?? timers.interval,
+    timeout: opts.timeout ?? timers.timeout,
+    frame: opts.frame,
+    refresh: opts.refresh ?? (async () => {}),
     guardLeave(fn) { guards.push(fn); return {dispose(){}}; },
     async setConfig(group, values) { configCalls.push({group, values}); if (opts.setConfig) return opts.setConfig(group, values); return 'saved'; },
     ui: {
@@ -161,37 +164,35 @@ test('model settings can send the worn desktop source to the workbench', async t
   assert.equal(dom.window.location.hash, '#/provider/world%3Afigure/workbench');
 });
 
-test('entering and leaving main-model planning refreshes the current session tools after saving', async t => {
+test('entering and leaving main-model planning refreshes the host header after saving', async t => {
   const sequence = [];
   let unavailable = true;
   const {root,button,configCalls} = await mount(t, {
     configuration:true,
     setConfig:(_group, patch) => { sequence.push('save:' + patch['worlds.figure.performanceMode']); },
     invoke(method) { if (method === 'performanceSync') { sequence.push('sync'); return {mode:'direct'}; } },
-    fetch:async (url, options) => {
-      assert.equal(new URL(url).pathname, '/api/session/reload-prefix');
-      assert.equal(options.method, 'POST');
-      sequence.push('reload');
-      return {ok:!unavailable};
+    refresh:async () => {
+      sequence.push('refresh');
+      if (unavailable) throw Error('Host unavailable');
     },
   });
   root.querySelector('[aria-label="主模型编排"]').click();
   await tick();
-  assert.deepEqual(sequence, ['save:direct','sync','reload']);
+  assert.deepEqual(sequence, ['save:direct','sync','refresh']);
   assert.match(root.querySelector('.l2d-settings-status').textContent, /会话工具待同步/);
   unavailable = false;
   button('重试同步').click();
   await tick();
-  assert.deepEqual(sequence.slice(-2), ['sync','reload']);
+  assert.deepEqual(sequence.slice(-2), ['sync','refresh']);
   assert.equal(configCalls.length,1);
   assert.equal(root.querySelector('.l2d-settings-status').textContent,'已保存');
 
   root.querySelector('[aria-label="独立编排"]').click();
   await tick();
-  assert.deepEqual(sequence.slice(-3), ['save:dual','sync','reload']);
+  assert.deepEqual(sequence.slice(-3), ['save:dual','sync','refresh']);
   root.querySelector('[aria-label="默认"]').click();
   await tick();
-  assert.deepEqual(sequence.slice(-2), ['reload','save:vocab']);
+  assert.deepEqual(sequence.slice(-2), ['refresh','save:vocab']);
 });
 
 test('planner services use a bounded editor with provider presets, model lookup and save in one step', async t => {
@@ -558,12 +559,12 @@ test('narration timing defaults to fast and saves only the selected mode', async
   assert.equal(timing.value, 'sync');
 });
 
-test('changing the synchronized speech tool refreshes the current session prefix', async t => {
+test('changing the synchronized speech tool refreshes the host header without a direct session request', async t => {
   const state = { selectedId: 'v', services: [], bodyReady: true, timingReady: true,
     syncToolReady: false, controls: {voiceEnabled:true} };
   const requests = [];
   let refreshed = 0;
-  const {root,dom} = await mount(t,{
+  const {root,dom,toasts} = await mount(t,{
     voice:true,
     fetch:async (url, options) => { requests.push([url.pathname, options.method]); return {ok:true}; },
     refresh:async () => { refreshed++; },
@@ -576,7 +577,8 @@ test('changing the synchronized speech tool refreshes the current session prefix
   timing.value = 'sync';
   timing.dispatchEvent(new dom.window.Event('change',{bubbles:true}));
   await tick();
-  assert.deepEqual(requests,[['/api/session/reload-prefix','POST']]);
+  assert.deepEqual(requests,[]);
+  assert.match(toasts.at(-1)[0], /前缀待重载/);
   assert.equal(refreshed,1);
 });
 
@@ -932,6 +934,51 @@ test('search and sorting preserve the pack list while editing opens a modal outs
   assert.equal(root.querySelectorAll('.l2d-card').length,2);
 });
 
+test('filter and ID search reuse cards, protect hidden packs and keep clear scoped to the confirmed list', async t => {
+  const builds = [{id:'a',packId:'unique-alias',kind:'live2d',nameZh:'蓝',at:2,bytes:10},
+    {id:'b',kind:'bongocat',nameZh:'红',at:1,bytes:20}];
+  const {root,dom,button,calls}=await mount(t,{builds,ack:true});
+  const filter=root.querySelector('.l2d-type-filter'), search=root.querySelector('.l2d-search');
+  const card=root.querySelector('.l2d-card[data-id="a"]');
+  const clear=button('清空旧打包');
+  filter.value='bongocat'; filter.dispatchEvent(new dom.window.Event('change'));
+  assert.equal(root.querySelector('.l2d-count').textContent,'1 / 2');
+  assert.equal(root.querySelector('.l2d-card').dataset.id,'b');
+  assert.equal(clear.disabled,true);
+  search.value='alias'; search.dispatchEvent(new dom.window.Event('input'));
+  button('清除筛选').click();
+  assert.equal(root.querySelector('.l2d-card'),card);
+  search.value='UNIQUE-ALIAS'; search.dispatchEvent(new dom.window.Event('input'));
+  assert.equal(root.querySelector('.l2d-card'),card);
+  assert.equal(root.querySelectorAll('.l2d-card').length,1);
+  assert.equal(clear.disabled,true);
+  search.value=''; search.dispatchEvent(new dom.window.Event('input'));
+  assert.equal(clear.disabled,false);
+  clear.click(); await tick();
+  assert.deepEqual(calls.find(c=>c.method==='clearAll').args,[['a','b']]);
+  assert.equal(calls.filter(c=>c.method==='installedRuntimeStatus').length,1);
+});
+
+test('runtime scan failure can be retried and only the displayed IDs are sent for update',async t=>{
+  let scans=0;
+  const {button,root,calls,dom}=await mount(t,{ack:true,invoke(method){
+    if(method==='installedRuntimeStatus'){
+      if(!scans++)throw Error('读取失败');
+      return {outdated:[{id:'old',nameZh:'旧形象'}],currentVersion:'4.4.5'};
+    }
+    if(method==='refreshInstalledRuntimes')return {updated:['old'],outdated:[]};
+  }});
+  const banner=root.querySelector('.l2d-runtime-banner');
+  assert.match(banner.textContent,/读取失败/);
+  button('重新检查').click();await tick();
+  assert.match(banner.textContent,/旧形象/);
+  const action=button('一键更新运行时');
+  action.click();action.click();await tick();
+  assert.deepEqual(calls.filter(c=>c.method==='refreshInstalledRuntimes').map(c=>c.args),[[['old']]]);
+  assert.equal(banner.hidden,true);
+  assert.equal(scans,2);
+});
+
 test('pack cards explain adaptation without reusing the previous source report', async (t) => {
   const adaptation = { corrected: ['angleX'], limited: ['cheek', 'browAngle'], warnings: [] };
   const { root, toasts, dom } = await mount(t, {
@@ -1015,6 +1062,33 @@ test('editor close buttons and native cancellation discard without writing and r
     assert.equal(dom.window.document.activeElement,button('编辑'));
   }
   assert.equal(calls.some(c=>c.method==='edit'),false);
+});
+
+test('framing transitions use host frame deltas and release interrupted previews', async t => {
+  let step;
+  let cancelled = 0;
+  const {button} = await mount(t, {
+    ack:true, builds:[{id:'a',nameZh:'Alpha',at:1,bytes:1}],
+    frame(fn) {
+      step = fn;
+      return {dispose() { cancelled++; }};
+    },
+    invoke:method => method==='detail'
+      ? {nameZh:'Alpha',tunable:true,crop:{mode:'full',transition:.24}}
+      : method==='cropPreview' ? {image:null} : undefined,
+  });
+  button('编辑').click();
+  await tick();
+  button('取景').click();
+  await tick();
+  button('预览过渡').click();
+  assert.equal(step(0), undefined);
+  assert.equal(step(120), undefined);
+  assert.equal(step(120), false);
+  button('预览过渡').click();
+  const before = cancelled;
+  button('资料').click();
+  assert.equal(cancelled, before + 1);
 });
 
 test('framing edits share the bounded model dialog and save with the existing card', async t => {
@@ -1360,6 +1434,10 @@ test('a browser binding save only completes the source that opened the editor', 
   let poll;
   const {root, dom, button, calls} = await mount(t, {
     ack:true,
+    timeout(fn, ms) {
+      if (ms === 1400) poll = fn;
+      return {dispose(){}};
+    },
     automation:{enabled:false, adaptationMode:'manual', plans:[]},
     invoke(method, args) {
       if (method === 'importPaths') return {token:`import-${++source}`, models:[{dir:'source-0', title:`形象 ${source}`}], packs:[]};
@@ -1367,12 +1445,6 @@ test('a browser binding save only completes the source that opened the editor', 
       if (method === 'manualBrowserOpen') return {token:'editor'};
     },
   });
-  const setTimeout = dom.window.setTimeout.bind(dom.window);
-  dom.window.setTimeout = (fn, ms) => {
-    if (ms !== 1400) return setTimeout(fn, ms);
-    poll = fn;
-    return 0;
-  };
   const zone = root.querySelector('.l2d-drop-zone');
   paste(dom, zone, 'G:/first');
   await tick();

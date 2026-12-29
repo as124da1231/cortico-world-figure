@@ -20,29 +20,24 @@ function voiceView(ctx) {
   return { doc, t, el, button };
 }
 
-async function reloadFigurePrefix(ctx) {
-  const doc = ctx.root.ownerDocument;
-  const win = doc.defaultView;
-  if (!win?.fetch) throw Error('Prefix refresh unavailable');
-  // Cortico applies this at the next safe session boundary and keeps history.
-  const response = await win.fetch(new URL('/api/session/reload-prefix', doc.baseURI), {
-    method:'POST', credentials:'same-origin',
-    headers:{'x-cortico-language':ctx.language || 'zh'},
-    signal: AbortSignal.timeout(30000),
-  });
-  if (!response.ok) throw Error('Prefix refresh unavailable');
+async function refreshFigureTools(ctx) {
+  // The host owns session changes. Refresh its header after the tool list changes.
+  if (ctx.signal?.aborted) return;
+  await ctx.refresh();
+  if (ctx.signal?.aborted) return;
+  const {t} = voiceView(ctx);
+  ctx.ui.toast(t('设置已保存。若 Coo 页头显示「前缀待重载」，请点击重载以更新当前会话工具。',
+    'Saved. If the Coo header shows “Prefix drifted”, click it to update the tools in this session.'));
 }
 
 async function refreshVoiceTool(ctx, before, after) {
   if (typeof before?.syncToolReady !== 'boolean' || before.syncToolReady === after?.syncToolReady) return;
-  if (!ctx.root.ownerDocument.defaultView?.fetch) return;
-  const {t} = voiceView(ctx);
   try {
-    await reloadFigurePrefix(ctx);
+    await refreshFigureTools(ctx);
   } catch {
-    if (!ctx.signal?.aborted) ctx.ui.toast(t('设置已保存，可从 Coo 页头重载前缀以更新语音工具。', 'Saved. Reload the prefix from Coo’s page header to update the speech tool.'), 'bad');
-  } finally {
-    if (!ctx.signal?.aborted) await ctx.refresh?.().catch(() => {});
+    const {t} = voiceView(ctx);
+    if (!ctx.signal?.aborted) ctx.ui.toast(t('设置已保存。请重新打开面板，检查页头的重载提示。',
+      'Saved. Reopen the panel to check the header for a reload prompt.'), 'bad');
   }
 }
 

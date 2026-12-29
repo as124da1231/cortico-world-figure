@@ -2,6 +2,7 @@ import {test} from 'node:test';
 import assert from 'node:assert/strict';
 import {readFile} from 'node:fs/promises';
 import {JSDOM} from 'jsdom';
+import {panelTimers} from './panel-timers.mjs';
 const combination=(await readFile(new URL('../workbench/pack/backends/native-combination.js',import.meta.url),'utf8')).replace(/^export /gm,'');
 const source=combination+'\n'+(await readFile(new URL('../workbench/pack/backends/wardrobe-slots.js',import.meta.url),'utf8')).replace(/^\uFEFF/,'').replace(/^export /gm,'')+'\n'+await readFile(new URL('../src/webui/manual.js',import.meta.url),'utf8');
 async function editor(t,fail=false,opts={}){
@@ -16,7 +17,7 @@ async function editor(t,fail=false,opts={}){
  if(opts.words)data.words=opts.words;
  if(opts.resources)data.resources=opts.resources;if(opts.wardrobe)data.wardrobe=opts.wardrobe;
  if(opts.nativeMotionMode)data.nativeMotionMode=true;
- const ctx={root:doc.querySelector('main'),language:'zh',signal:ac.signal,notifyOnUnmount:(...args)=>notifications.push(args),guardLeave:()=>({dispose(){}}),frame:()=>({dispose(){}}),ui:{toast:(...args)=>toasts.push(args),confirm:async()=>{hostConfirms++;throw Error('Host confirmation must not be used');}},invoke:async(method,args)=>{calls.push({method,args:structuredClone(args)});if(method==='manualPreview'){if(opts.preview)return opts.preview(args);return {frames:[{kind:'generic',png:'data:image/png;base64,aGVsbG8='}],quality:{textureLimit:256,canvas:[256,256],maskSize:256}};}if(method==='manualSave'&&opts.save)return opts.save(args);if(method==='manualOpenBuild'){if(fail)throw Error('编辑已过期，请重新打开');return data;}return {};}};
+ const ctx={...panelTimers(w),root:doc.querySelector('main'),language:'zh',signal:ac.signal,notifyOnUnmount:(...args)=>notifications.push(args),guardLeave:()=>({dispose(){}}),frame:()=>({dispose(){}}),ui:{toast:(...args)=>toasts.push(args),confirm:async()=>{hostConfirms++;throw Error('Host confirmation must not be used');}},invoke:async(method,args)=>{calls.push({method,args:structuredClone(args)});if(method==='manualPreview'){if(opts.preview)return opts.preview(args);return {frames:[{kind:'generic',png:'data:image/png;base64,aGVsbG8='}],quality:{textureLimit:256,canvas:[256,256],maskSize:256}};}if(method==='manualSave'&&opts.save)return opts.save(args);if(method==='manualOpenBuild'){if(fail)throw Error('编辑已过期，请重新打开');return data;}return {};}};
  if(opts.progress){const invoke=ctx.invoke;ctx.invoke=async(method,args)=>method==='manualSaveProgress'?opts.progress():invoke(method,args);}
  const handle=await w.openEditor(ctx,'manualOpenBuild',['pack'],opts.onSaved||(async()=>{}));t.after(()=>handle.dispose());
  const modal=doc.querySelector('.l2d-bind-modal'),gallery=doc.querySelector('.l2d-bind-gallery');const settle=()=>new Promise(r=>setTimeout(r,10));await settle();assert(!doc.querySelector('iframe'));

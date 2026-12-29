@@ -345,7 +345,7 @@ function settingsForm(ctx, cfg, { autosave = false, onNotice, onSaved, isDispose
     performanceSettings?.showSync(status.textContent);
     try {
       await ctx.invoke('performanceSync', []);
-      await reloadFigurePrefix(ctx);
+      await refreshFigureTools(ctx);
       toolSyncPending = false;
       performanceSettings?.showSync();
       return true;
@@ -533,6 +533,7 @@ export default {
         });
 
         const shell = el('section', 'l2d-sheet');
+        shell.lang = zh ? 'zh' : 'en';
         holdFigurePanelPaint(shell);
         const header = el('header', 'l2d-header l2d-panel-version');
         header.setAttribute('aria-label',t('模型工坊操作','Figure workshop actions'));
@@ -696,7 +697,7 @@ export default {
           const packs = staged?.packs ?? [];
           const count = models.length + packs.length;
           const names = [...models.map(m => m.title), ...packs.map(p => (zh ? p.nameZh : p.nameEn) || p.id)];
-          sourceTitle.textContent = count ? names.slice(0, 3).join('、') + (count > 3 ? t(` 等 ${count} 项`, ` and ${count - 3} more`) : '') : t('拖入模型文件夹或 ZIP', 'Drop a model folder or ZIP');
+          sourceTitle.textContent = count ? names.slice(0, 3).join('、') + (count > 3 ? t(` 等 ${count} 项`, ` and ${count - 3} more`) : '') : t('拖入模型文件夹或 ZIP', 'Drop a folder or ZIP');
           sourceTitle.title = names.join('\n');
           const submission = currentSubmission();
           const aiHint = submission?.error ? t('提交失败 · 可重新提交分析', 'Submission failed · Retry analysis')
@@ -704,7 +705,7 @@ export default {
               : submission.waiting?.length ? t('已交给 Coo · 在「进展与结果」查看', 'Sent to Coo · See Progress & results')
                 : t('方案已生成 · 在「进展与结果」查看', 'Proposal ready · See Progress & results');
           sourceHint.textContent = sourceFeedback || (!count
-            ? t('支持 Live2D、BongoCat 和 Coo 形象包 · 可粘贴', 'Live2D, BongoCat and Coo figure packs. Paste is supported.')
+            ? t('支持 Live2D、BongoCat 和 Coo 形象包 · 可粘贴', 'Live2D, BongoCat or Coo packs. You can also paste.')
             : stagedWorkflow(staged).mode === 'ai' ? aiHint
                 : installedSources.size === count ? t('已安装 · 在「进展与结果」继续', 'Installed · Continue in Progress & results')
                 : completed.size === count ? t('已加入模型包列表，可编辑或安装', 'Added to packs; edit or install')
@@ -782,6 +783,13 @@ export default {
         search.classList.add('l2d-search');
         search.type = 'search'; search.placeholder = t('搜索模型包', 'Search packs');
         search.setAttribute('aria-label', search.placeholder);
+        search.title = t('搜索名称、模型 ID 或类型', 'Search by name, model ID or type');
+        const filter = el('select', 'l2d-input l2d-type-filter');
+        filter.setAttribute('aria-label', t('模型类型', 'Model type'));
+        for (const [value, label] of [['', t('全部类型', 'All types')], ['live2d', 'Live2D'], ['bongocat', 'BongoCat']]) {
+          const option = el('option', null, label); option.value = value; filter.append(option);
+        }
+        countLabel.setAttribute('aria-live', 'polite');
         const sort = el('select', 'l2d-input l2d-sort');
         sort.setAttribute('aria-label', t('排序', 'Sort'));
         for (const [value, label] of [['new', t('最近添加', 'Newest')], ['name', t('按名称', 'Name')]]) {
@@ -789,7 +797,7 @@ export default {
         }
         const clearAll = el('button', 'l2d-btn sm quiet', t('清空旧打包', 'Clear old packs'));
         const libraryTools = el('div', 'l2d-library-tools');
-        libraryTools.append(search, sort, clearAll, settingsButton);
+        libraryTools.append(search, filter, sort, clearAll, settingsButton);
         head.append(libraryTitle, libraryTools);
         const runtimeBanner = el('div', 'l2d-runtime-banner');
         runtimeBanner.hidden = true;
@@ -797,37 +805,67 @@ export default {
         const runtimeBannerBtn = el('button', 'l2d-btn sm primary', t('一键更新运行时', 'Update runtimes'));
         runtimeBannerBtn.type = 'button';
         runtimeBanner.append(runtimeBannerText, runtimeBannerBtn);
-        async function refreshRuntimeBanner() {
-          const info = await ctx.invoke('installedRuntimeStatus', []).catch(() => null);
-          if (disposed) return;
-          const count = Array.isArray(info?.outdated) ? info.outdated.length : 0;
-          runtimeBanner.hidden = count === 0;
-          runtimeBannerBtn.disabled = state.busy || count === 0;
-          if (count > 0) {
-            const names = info.outdated.slice(0, 3).map(x => (zh ? x.nameZh : x.nameEn) || x.id).join('、');
+        runtimeBannerText.setAttribute('role', 'status');
+        let scanSeq = 0, scanKey, scanning = false, scanFailed = false, updateIds = [];
+        function paintRuntimeButton() {
+          runtimeBannerBtn.disabled = state.busy || scanning || (!scanFailed && !updateIds.length);
+          runtimeBannerBtn.textContent = scanning ? t('检查中…', 'Checking…')
+            : scanFailed ? t('重新检查', 'Retry check')
+            : t('一键更新运行时', 'Update runtimes');
+        }
+        function showRuntimeStatus(info) {
+          scanning = false;
+          scanFailed = Boolean(info?.scanError);
+          const items = Array.isArray(info?.outdated) ? info.outdated : [];
+          updateIds = items.map(x => x.id);
+          runtimeBanner.hidden = !scanFailed && !items.length;
+          if (scanFailed) {
+            runtimeBannerText.textContent = t('无法检查已装形象。', 'Could not check installed figures. ') + info.scanError;
+          } else if (items.length) {
+            const names = items.slice(0, 3).map(x => (zh ? x.nameZh : x.nameEn) || x.id).join(zh ? '、' : ', ');
+            const version = info.currentVersion || FIGURE_UI_VERSION;
             runtimeBannerText.textContent = t(
-              `检测到 ${count} 个已装形象可无损升级运行时（${names}${count > 3 ? ' 等' : ''}），保留模型与装扮设置不变。`,
-              `${count} installed figure(s) (${names}${count > 3 ? ', …' : ''}) can update their runtime without changing models or settings.`,
-            );
+              `${items.length} 个形象可更新至 ${version}（${names}${items.length > 3 ? ' 等' : ''}）。保留模型和装扮，更新前自动备份。`,
+              `Update ${items.length} figure(s) to ${version} (${names}${items.length > 3 ? ', …' : ''}). Models and outfits are kept. A backup is made first.`);
+          }
+          paintRuntimeButton();
+        }
+        async function refreshRuntimeBanner(force = false) {
+          if (disposed) return;
+          const key = JSON.stringify([state.figuresDir, state.installed?.target, state.installed?.at]);
+          if (!force && scanKey === key) return;
+          scanKey = key;
+          const seq = ++scanSeq;
+          scanning = true;
+          paintRuntimeButton();
+          try {
+            const info = await ctx.invoke('installedRuntimeStatus', []);
+            if (!disposed && seq === scanSeq) showRuntimeStatus(info);
+          } catch (error) {
+            if (!disposed && seq === scanSeq) showRuntimeStatus({scanError: text(error)});
           }
         }
         runtimeBannerBtn.addEventListener('click', async () => {
-          if (state.busy) return;
-          runtimeBannerBtn.disabled = true;
+          if (state.busy || scanning) return;
+          if (scanFailed) return refreshRuntimeBanner(true);
+          if (!updateIds.length) return;
+          const seq = ++scanSeq;
           setBusy(true, t('更新已装形象运行时…', 'Updating installed runtimes…'));
           try {
-            const res = await ctx.invoke('refreshInstalledRuntimes', []);
+            const res = await ctx.invoke('refreshInstalledRuntimes', [updateIds]);
             if (disposed) return;
             const n = Array.isArray(res?.updated) ? res.updated.length : 0;
-            ui.toast(t(`已更新 ${n} 个形象的运行时，正在穿戴的形象切换一次装扮即可生效`, `Updated ${n} figure runtime(s). Switch figures once if currently worn.`), 'ok');
+            ui.toast(t(`已更新 ${n} 个形象。正在使用的形象切换一次即可生效。`, `Updated ${n} figure(s). Switch away and back to reload the current figure.`), 'ok');
             log.append(t(`运行时已更新 · ${n} 个已装形象`, `Updated runtime · ${n} installed figure(s)`), 'ok');
-            await refreshRuntimeBanner();
+            if (seq === scanSeq) showRuntimeStatus(res);
           } catch (e) {
-            if (!disposed) ui.toast(t('运行时更新失败：', 'Runtime update failed: ') + text(e), 'bad');
-          } finally {
-            setBusy(false);
-            runtimeBannerBtn.disabled = state.busy;
-          }
+            if (!disposed) {
+              const reason = t('运行时更新中断，已完成的形象会保留。', 'Update interrupted. Completed updates are kept. ') + text(e);
+              ui.toast(reason, 'bad');
+              log.append(reason, 'bad');
+              await refreshRuntimeBanner(true);
+            }
+          } finally { setBusy(false); }
         });
 
         const dashboard = el('div', 'l2d-workbench-tools');
@@ -1019,8 +1057,7 @@ export default {
         /** 忙碌时：转圈 + 一条来回走的进度线 + 秒数。 */
         let ticker = null;
         function stopTicker() {
-          if (ticker?.dispose) ticker.dispose();
-          else if (ticker) win.clearInterval(ticker);
+          ticker?.dispose();
           ticker = null;
         }
         let startedAt = 0;
@@ -1038,7 +1075,8 @@ export default {
           paintNotice();
           ctx.root.setAttribute('aria-busy', String(on));
           for (const b of [chooseFolder, chooseZip, settingsButton]) b.disabled = locked;
-          clearAll.disabled = locked || state.builds.length < 2;
+          paintRuntimeButton();
+          library.updateClearButton();
           dropZone.setAttribute('aria-disabled', String(locked));
           const count = (staged?.models?.length || 0) + (staged?.packs?.length || 0);
           paintImportButtons(count);
@@ -1050,8 +1088,7 @@ export default {
             startedAt = performance.now();
             if (base) busyLabel(base);
             stopTicker();
-            ticker = ctx.interval ? ctx.interval(() => { if (state.busy) busyLabel(base); }, 250)
-              : win.setInterval(() => { if (state.busy) busyLabel(base); }, 250);
+            ticker = ctx.interval?.(() => { if (state.busy) busyLabel(base); }, 250);
           } else {
             stopTicker();
             status.classList.remove('busy');
@@ -1079,7 +1116,7 @@ export default {
         function paint() {
           if (!state.busy && modal && !state.builds.some(b => b.id === editingId)) closeEdit();
           if (!state.busy) paintStatus();
-          renderGrid(); void refreshRuntimeBanner();
+          renderGrid();
         }
 
         async function deletePack(id) {
@@ -1106,7 +1143,7 @@ export default {
         }
 
         const library = mountWorkbenchLibrary({
-          grid, search, sort, countLabel, clearAll, el, t, zh,
+          grid, search, filter, sort, countLabel, clearAll, el, t, zh,
           readState: () => ({state, initialized, startupFailed, editingId}),
           actions: {
             retry:startWorkbench, cover:popups.openCover, edit:openEdit, remove:deletePack,
@@ -1116,9 +1153,11 @@ export default {
         });
         const renderGrid = library.render;
 
+        let listSeq = 0;
         async function refresh() {
+          const seq = ++listSeq;
           const r = await ctx.invoke('list', []);
-          if (disposed) return;
+          if (disposed || seq !== listSeq) return;
           state.builds = r.builds ?? [];
           state.browserBuildId = r.browserBuildId;
           state.installed = r.installed ?? null;
@@ -1130,6 +1169,7 @@ export default {
           }
           initialized = true;
           paint();
+          void refreshRuntimeBanner();
         }
 
         function forgetRemovedPacks() {
@@ -1279,7 +1319,7 @@ export default {
             let timer, stopped = false;
             const watcher = {
               browser: true,
-              dispose() { stopped = true; win.clearTimeout(timer); },
+              dispose() { stopped = true; timer?.dispose(); },
             };
             bindingEditor = watcher;
             const poll = async () => {
@@ -1288,7 +1328,7 @@ export default {
                 const result = await ctx.invoke('manualBrowserStatus', [opened.token]);
                 if (stopped || disposed) return;
                 if (result.status === 'open') {
-                  timer = win.setTimeout(poll, 1400);
+                  timer = ctx.timeout(poll, 1400);
                   return;
                 }
                 if (result.status === 'saved') {
@@ -1300,7 +1340,7 @@ export default {
               }
               if (bindingEditor === watcher) { bindingEditor = null; markBrowserEditor(); }
             };
-            timer = win.setTimeout(poll, 1400);
+            timer = ctx.timeout(poll, 1400);
           }
           catch (error) { if (!disposed && !ctx.signal?.aborted) ui.toast(text(error),'bad'); }
           finally {
@@ -1367,7 +1407,7 @@ export default {
           editReturnFocus = focusSelector;
           cropEditor?.dispose();
           const framing = cropEditor = d.crop ? createCropEditor({
-            doc, t, initial:d.crop,
+            ctx, doc, t, initial:d.crop,
             loadCover:() => ctx.invoke('cropPreview', [b.id]),
           }) : null;
           const gaze = d.gaze && d.tunable !== false ? normalizeGazeConfig(d.gaze) : null;
@@ -2151,16 +2191,18 @@ export default {
         pack.addEventListener('click', () => buildSources());
         installNow.addEventListener('click', () => buildSources(true));
         clearAll.addEventListener('click', async () => {
-          if (state.busy) return;
+          if (state.busy || clearAll.disabled) return;
+          const shownBuilds = state.builds;
+          const removeCount = shownBuilds.length - 1;
           const ok = await ui.confirm({
             title: t('清空旧打包？', 'Clear old packs?'),
-            body: t('保留最新一份，其余打包目录直接删除。已安装的形象不受影响。', 'Keeps the newest pack; installed figures stay.'),
+            body: t(`保留最新一份，删除其余 ${removeCount} 份打包。已安装的形象不受影响。`, `Keep the newest pack and delete the other ${removeCount}. Installed figures stay.`),
             danger: true,
           });
-          if (!ok || disposed || state.busy) return;
+          if (!ok || disposed || state.busy || clearAll.disabled || shownBuilds !== state.builds) return;
           setBusy(true, t('清理…', 'Clearing…'));
           try {
-            const r = await ctx.invoke('clearAll', []);
+            const r = await ctx.invoke('clearAll', [shownBuilds.map(build => build.id)]);
             if (disposed) return;
             state.builds = r.builds ?? [];
             forgetRemovedPacks();
@@ -2177,8 +2219,7 @@ export default {
         });
 
         function stopResume() {
-          if (resumeHandle?.dispose) resumeHandle.dispose();
-          else if (resumeHandle) win.clearInterval(resumeHandle);
+          resumeHandle?.dispose();
           resumeHandle = null;
         }
         async function pollResume() {
@@ -2215,7 +2256,7 @@ export default {
               resuming = true;
               resumePhase = Object.keys(initial.steps ?? {}).find(key => initial.steps[key].phase === 'loading');
               setBusy(true, t('后台任务处理中…', 'Background task running…'));
-              resumeHandle = ctx.interval ? ctx.interval(pollResume, 800) : win.setInterval(pollResume, 800);
+              resumeHandle = ctx.interval(pollResume, 800);
             } else {
               setBusy(false);
               const imported = await ctx.invoke('takeDesktopImport', []).catch(() => null);
@@ -2231,7 +2272,7 @@ export default {
             if (transient && attempt < 20) {
               if (!attempt) setBusy(true, t('正在等待扩展恢复…', 'Waiting for the extension…'));
               const retry = () => void initialize(attempt + 1, true);
-              startupTimer = ctx.timeout ? ctx.timeout(retry, 1000) : win.setTimeout(retry, 1000);
+              startupTimer = ctx.timeout(retry, 1000);
               return;
             }
             startupFailed = true;
@@ -2254,8 +2295,7 @@ export default {
           if (disposed) return;
           disposed = true;
           stopWatchingStyles();
-          if (startupTimer?.dispose) startupTimer.dispose();
-          else if (startupTimer != null) win.clearTimeout(startupTimer);
+          startupTimer?.dispose();
           stopTicker();
           stopResume();
           assistTimer?.dispose?.();

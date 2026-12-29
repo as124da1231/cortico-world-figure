@@ -1,7 +1,59 @@
 import assert from 'node:assert/strict';
 import {test} from 'node:test';
 import {qualityPolicy,graphicsLimits,displayPixels,resolutionPlan,texturePlan} from '../workbench/pack/backends/render-quality.js';
-import {createAdaptiveRenderer,resizeMaskBuffers} from '../workbench/pack/backends/render-config.js';
+import {createAdaptiveRenderer,resizeMaskBuffers,createDrawBudget} from '../workbench/pack/backends/render-config.js';
+
+test('draw budget keeps up with a slow renderer without throttling an affordable model',()=>{
+  const run=(cost,hz)=>{
+    const gate=createDrawBudget(),dt=1/hz;
+    let end=0,peak=0,draws=0,missed=0;
+    for(let i=0;i<hz*10;i++){
+      const due=i*dt*1000,start=Math.max(due,end);
+      const draw=gate.begin(dt,start);
+      missed=draw?0:missed+1;
+      assert.ok(missed*dt<=0.06);
+      if(draw)draws++;
+      end=start+(draw?cost:0.2);
+      gate.end(end);
+      peak=Math.max(peak,start-due);
+    }
+    assert.equal(gate.begin(dt,end+200),true);
+    return {draws,peak};
+  };
+  for(const hz of [30,60,120,144,165])assert.equal(run(2,hz).draws,hz*10);
+  const overloaded=run(8.5,144);
+  assert.ok(overloaded.draws>1120 && overloaded.draws<1180);
+  assert.ok(overloaded.peak<12);
+  run(90,144);
+});
+
+test('a stalled compositor can recover on a burst, and isolated jitter does not reduce normal drawing',()=>{
+  const budget=createDrawBudget();
+  for(const now of [0,10,20,32,40,50,60]) {
+    assert.equal(budget.begin(0.01,now),true);
+    budget.end(now+1);
+  }
+  assert.equal(budget.begin(0.01,100),true);
+  budget.end(101);
+  assert.equal(budget.begin(0.01,101),false);
+  budget.end(102);
+  assert.equal(budget.begin(0.01,102),false);
+  budget.end(103);
+  assert.equal(budget.begin(0.01,103),true);
+  budget.end(104);
+  assert.equal(budget.begin(0.01,600),true);
+});
+
+test('hidden frames and explicit resets discard stale draw debt',()=>{
+  const budget=createDrawBudget();
+  budget.begin(0.01,0);
+  budget.end(25);
+  assert.equal(budget.begin(0.01,25),false);
+  budget.reset();
+  assert.equal(budget.begin(0.01,25),true);
+});
+
+
 
 test('quality presets and Original preserve custom texture choices without a software canvas cap',()=>{
  assert.deepEqual(qualityPolicy({}),{mode:'balanced',textureLimit:2048,canvasLimit:2048,strict:false});

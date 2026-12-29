@@ -24,7 +24,7 @@ Copyright (c) 2026 as124da1231
    首次使用由用户确认后，从官方地址下载并校验，写入用户本地缓存。
    打包时会复制进用户生成的本地形象包；请仅在本机使用，请勿上传、分享或再次分发。
 
-5. fflate、pngjs、esbuild 与 Cortico
+5. acorn、acorn-walk、fflate、pngjs、esbuild 与 Cortico
    均为 MIT License，原文见 ../licenses/ 目录。
 
 6. 用户模型、moc3、贴图、表情与动作

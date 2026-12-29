@@ -570,6 +570,9 @@ export class Live2dWorld implements World {
     if (method === 'clearAll') {
       await this.listBuilds();
       const list = this.state.builds ?? [];
+      if (args.length && JSON.stringify(args[0]) !== JSON.stringify(list.map(build => build.id))) {
+        throw new Error('模型包列表已变化，请刷新后重新确认');
+      }
       const drop = list.slice(1);
       for (const b of drop) await this.assertRemovableBuild(b.packDir);
       const failures: string[] = [];
@@ -817,16 +820,19 @@ export class Live2dWorld implements World {
       return scanInstalledFigurePacks(figures, RUNTIME_DIR);
     }
     if (method === 'refreshInstalledRuntimes') {
-      const ids = Array.isArray(args[0]) ? args[0].filter((v): v is string => typeof v === 'string') : undefined;
+      if (args.length && (!Array.isArray(args[0]) || args[0].some(id => typeof id !== 'string' || !id.trim()))) {
+        throw new Error('形象更新列表无效，请重新检查');
+      }
+      const ids = args[0] as string[] | undefined;
       const figures = await this.installDirectory();
       const resumeVoice = await this.voice.suspend();
       try {
+        const cachedSdk = await cubismRuntimeState(this.coreDir()).catch(() => null);
         const res = await refreshInstalledFigurePacks(figures, RUNTIME_DIR, {
           ids,
           backupRoot: join(dirname(figures), 'figure-backups'),
           keep: 2,
           prepareExtra: async pending => {
-            const cachedSdk = await cubismRuntimeState(this.coreDir()).catch(() => null);
             if (cachedSdk?.ok && existsSync(join(pending, 'sdk'))) {
               for (const sdkFile of [CORE_FILE, 'framework.js', 'shaders.js']) {
                 const srcSdk = join(this.coreDir(), sdkFile);
@@ -839,7 +845,9 @@ export class Live2dWorld implements World {
           },
         });
         if (res.updated.length) this.say(`已更新已装形象运行时 · ${res.updated.join('、')}`);
-        return { ...res, ...(await scanInstalledFigurePacks(figures, RUNTIME_DIR)) };
+        // A post-commit scan failure must not be reported as a failed installation.
+        try { return { ...res, ...(await scanInstalledFigurePacks(figures, RUNTIME_DIR)) }; }
+        catch (error) { return { ...res, scanError: errText(error) }; }
       } finally {
         resumeVoice();
       }
@@ -1710,7 +1718,7 @@ async function prepareFigureRuntime(dir: string, cfg: Live2dSection, immediate: 
     const installedBongoRt = await readFile(join(dir, bongoRt)).catch(() => null);
     const installedBongoCfg = await readFile(join(dir, bongoCfg)).catch(() => null);
     const installedCore = await readFile(join(dir, 'vendor', 'easy-live2d', 'core.js'), 'utf8').catch(() => '');
-    if (!currentBongo || voice?.version !== 3
+    if (!currentBongo || owned.runtimeVersion !== VERSION || voice?.version !== 3
         || !installedCore.includes('getModel')
         || !installedBongoRt?.equals(await readFile(join(RUNTIME_DIR, bongoRt)))
         || !installedBongoCfg?.equals(await readFile(join(RUNTIME_DIR, bongoCfg)))

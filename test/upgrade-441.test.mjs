@@ -5,6 +5,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { test } from 'node:test';
 import { JSDOM } from 'jsdom';
+import { panelTimers } from './panel-timers.mjs';
 import { PNG } from 'pngjs';
 
 import { createManagedFigureBody } from '../workbench/pack/backends/figure-body.js';
@@ -66,9 +67,9 @@ test('v4.4.1 version sync, describe.json stability, unrequested feature purge & 
   const pkg = JSON.parse(await readFile(new URL('../package.json', import.meta.url), 'utf8'));
   const lock = JSON.parse(await readFile(new URL('../package-lock.json', import.meta.url), 'utf8'));
   const describe = JSON.parse(await readFile(new URL('../describe.json', import.meta.url), 'utf8'));
-  assert.equal(pkg.version, '4.4.4');
-  assert.equal(lock.version, '4.4.4');
-  assert.equal(PACK_RUNTIME_VERSION, '4.4.4');
+  assert.equal(lock.version, pkg.version);
+  assert.equal(lock.packages[''].version, pkg.version);
+  assert.equal(PACK_RUNTIME_VERSION, pkg.version);
   assert.equal(describe.tools.length, 9, 'Bot tool count in describe.json must remain strictly 9');
   assert.equal(describe.events.length, 2, 'Event count in describe.json must remain strictly 2');
 
@@ -408,7 +409,7 @@ test('humanoid wardrobe presets + lossless runtime refresh on outdated & pre-fix
     sourceFormat: 'live2d',
   }));
   const scanRes = await scanInstalledFigurePacks(figuresDir, join(process.cwd(), 'workbench', 'pack'));
-  assert.equal(scanRes.currentVersion, '4.4.4');
+  assert.equal(scanRes.currentVersion, PACK_RUNTIME_VERSION);
   assert.equal(scanRes.outdated.length, 1);
   const refreshed = await refreshInstalledFigurePacks(figuresDir, join(process.cwd(), 'workbench', 'pack'));
   assert.deepEqual(refreshed.updated, [manWithPresets.id]);
@@ -431,6 +432,7 @@ test('Browser Studio UI: continuous multi-mesh toggle in Interaction tab + Outfi
   let activePickTool = null;
   const calls = [];
   const ctx = {
+    ...panelTimers(w),
     root: doc.querySelector('main'),
     language: 'zh',
     studio: {
@@ -531,6 +533,7 @@ test('WebUI cards & BongoCat manager modal: single-row card buttons, zero export
     { id: 'l2d-1', nameZh: '日和', kind: 'live2d', manualAvailable: true, at: 1, bytes: 4194304 },
   ];
   const handle = await panel.panels.workbench.mount({
+    ...panelTimers(root.ownerDocument.defaultView),
     root,
     language: 'zh',
     guardLeave: () => ({ dispose() {} }),

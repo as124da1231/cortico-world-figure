@@ -4,6 +4,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { test } from 'node:test';
 import { JSDOM } from 'jsdom';
+import { panelTimers } from './panel-timers.mjs';
 import { PNG } from 'pngjs';
 
 import { KIT_EXPRESSIONS, KIT_MOTIONS } from '../workbench/pack/backends/pet-body.js';
@@ -563,6 +564,7 @@ test('Stress 5: Studio UI 1-master + 2-sub word gates & Card Edit UI 1-master + 
     resources: [{ id: 'mot_shiver', kind: 'motion', classification: 'gesture', title: '发抖动画', seconds: 1.2 }],
   };
   const handle = await w.openEditor({
+    ...panelTimers(w),
     root: doc.querySelector('main'),
     language: 'zh',
     signal: ac.signal,
@@ -642,6 +644,7 @@ test('Stress 5: Studio UI 1-master + 2-sub word gates & Card Edit UI 1-master + 
   const clicks = (await readFile(new URL('../workbench/pack/backends/click-reaction.js', import.meta.url), 'utf8')).replace(/^export /gm, '');
   ws.eval(clicks + '\n' + manualSrc + ';window.openEditor=openBindingEditor;');
   const studioHandle = await ws.openEditor({
+    ...panelTimers(ws),
     root: ds.querySelector('main'),
     language: 'zh',
     signal: ac.signal,
@@ -683,6 +686,7 @@ test('Stress 5: Studio UI 1-master + 2-sub word gates & Card Edit UI 1-master + 
 
   const mounted = await panelMod.default.panels.workbench.mount({
     root: dc.querySelector('#root'),
+    ...panelTimers(dc.defaultView),
     language: 'zh',
     guardLeave: () => ({ dispose() {} }),
     async setConfig() { return 'saved'; },
@@ -826,6 +830,7 @@ test('Stress 6 (v4.4.3): Disabling Coo native effects (emotionEffects="none" & p
   w.eval(manualSrc + ';window.openEditor=openBindingEditor;');
   const savedCalls = [];
   const handle = await w.openEditor({
+    ...panelTimers(w),
     root: dUi.querySelector('main'),
     language: 'zh',
     signal: new w.AbortController().signal,

@@ -1,15 +1,24 @@
-function mountWorkbenchLibrary({grid, search, sort, countLabel, clearAll, el, t, zh, readState, actions}) {
+function mountWorkbenchLibrary({grid, search, filter, sort, countLabel, clearAll, el, t, zh, readState, actions}) {
   const doc = grid.ownerDocument;
   const bongoModeNames = {
     standard: ['键鼠', 'Mouse+KB'],
     keyboard: ['键盘', 'Keyboard'],
     gamepad: ['手柄', 'Gamepad'],
   };
+  // Reuse the card and its decoded thumbnail while filtering the same list.
+  const cards = new WeakMap();
+  function updateClearButton() {
+    const {state} = readState();
+    const filtering = Boolean(search.value.trim() || filter.value);
+    clearAll.disabled = state.busy || state.builds.length < 2 || filtering;
+    clearAll.title = filtering ? t('清除筛选后可清空旧打包', 'Clear filters to remove old packs') : '';
+  }
   function renderGrid() {
     const {state, initialized, startupFailed, editingId} = readState();
     grid.replaceChildren();
     countLabel.textContent = initialized ? String(state.builds.length) : '—';
-    clearAll.disabled = state.busy || state.builds.length < 2;
+    filter.hidden = !filter.value && new Set(state.builds.map(b => b.kind)).size < 2;
+    updateClearButton();
     if (!initialized) {
       const empty = el('div', 'l2d-empty');
       empty.append(el('strong', null, startupFailed ? t('暂时无法读取模型包', 'Could not load packs') : t('正在读取模型包…', 'Loading packs…')));
@@ -24,26 +33,38 @@ function mountWorkbenchLibrary({grid, search, sort, countLabel, clearAll, el, t,
     }
     if (!state.builds.length) {
       const empty = el('div', 'l2d-empty');
-      empty.append(el('span', 'l2d-empty-mark', '◇'), el('strong', null, t('让一个新形象来到这里', 'Make room for a new figure')),
+      empty.append(el('span', 'l2d-empty-mark', '◇'), el('strong', null, t('还没有模型包', 'No packs yet')),
         el('p', null, t('从上方导入模型，打包后即可安装。', 'Import a model above, then pack and install it.')));
       grid.append(empty);
       return;
     }
     const installedId = state.installed?.buildId;
     const query = search.value.trim().toLocaleLowerCase();
-    const builds = state.builds.filter(b => [b.id, b.nameZh, b.nameEn].some(value => String(value || '').toLocaleLowerCase().includes(query)));
+    const builds = state.builds.filter(b => (!filter.value || b.kind === filter.value)
+      && (!query || [b.id, b.packId, b.kind, b.nameZh, b.nameEn].some(value => String(value || '').toLocaleLowerCase().includes(query))));
+    if (query || filter.value) countLabel.textContent = `${builds.length} / ${state.builds.length}`;
     builds.sort((a, b) => sort.value === 'name' ? String(a.nameZh || a.nameEn || a.id).localeCompare(String(b.nameZh || b.nameEn || b.id), zh ? 'zh' : 'en') : b.at - a.at);
     if (!builds.length) {
       const empty = el('div', 'l2d-empty');
       empty.append(el('strong', null, t('没有匹配的模型包', 'No matching packs')));
-      const reset = el('button', 'l2d-btn sm', t('清除搜索', 'Clear search'));
+      const reset = el('button', 'l2d-btn sm', filter.value ? t('清除筛选', 'Clear filters') : t('清除搜索', 'Clear search'));
       reset.type = 'button';
-      reset.addEventListener('click', () => { search.value = ''; renderGrid(); search.focus(); });
+      reset.addEventListener('click', () => { search.value = ''; filter.value = ''; renderGrid(); search.focus(); });
       empty.append(reset); grid.append(empty);
     }
     const kindLabels = new Map([['live2d', 'Live2D'], ['bongocat', 'BongoCat']]);
     for (const b of builds) {
+      const cached = cards.get(b);
+      if (cached && cached.classList.contains('installed') === (installedId === b.id)) {
+        cached.classList.toggle('selected', editingId === b.id);
+        for (const button of cached.querySelectorAll('button')) button.disabled = state.busy;
+        const binding = cached.querySelector('.l2d-card-binding');
+        if (binding) actions.paintBinding(binding);
+        grid.append(cached);
+        continue;
+      }
       const card = el('article', 'l2d-card l2d-model-card' + (installedId === b.id ? ' installed' : '') + (editingId === b.id ? ' selected' : ''));
+      cards.set(b, card);
       card.dataset.id = b.id;
       const shown = (zh ? b.nameZh : b.nameEn) || b.nameZh || b.nameEn || b.id.replace(/(-\d{6,})+$/, '');
       if (b.thumb) {
@@ -53,8 +74,8 @@ function mountWorkbenchLibrary({grid, search, sort, countLabel, clearAll, el, t,
         preview.setAttribute('aria-haspopup','dialog');
         preview.addEventListener('click', () => actions.cover(b, shown));
         const img = doc.createElement('img');
+        img.alt = ''; img.loading = 'lazy'; img.decoding = 'async'; img.width = 160; img.height = 88;
         img.src = b.thumb;
-        img.alt = ''; img.loading = 'lazy'; img.width = 160; img.height = 88;
         preview.append(img); card.append(preview);
       } else {
         card.appendChild(el('div', 'empty', t('无封面', 'no cover')));
@@ -64,7 +85,7 @@ function mountWorkbenchLibrary({grid, search, sort, countLabel, clearAll, el, t,
       const info = el('div', 'l2d-card-info');
       const titleEl = el('button', 'title', shown);
       titleEl.addEventListener('click', () => { if (!state.busy) actions.edit(b, 'button.title'); });
-      titleEl.title = b.id;
+      titleEl.title = b.packId || b.id;
       info.appendChild(titleEl);
       const metaRow = el('div', 'l2d-card-meta');
       const modePair = b.kind === 'bongocat' && b.bongoMode ? bongoModeNames[b.bongoMode] : null;
@@ -123,11 +144,13 @@ function mountWorkbenchLibrary({grid, search, sort, countLabel, clearAll, el, t,
   }
 
   search.addEventListener('input', renderGrid);
+  filter.addEventListener('change', renderGrid);
   sort.addEventListener('change', renderGrid);
   return {
-    render:renderGrid,
+    render:renderGrid, updateClearButton,
     dispose() {
       search.removeEventListener('input', renderGrid);
+      filter.removeEventListener('change', renderGrid);
       sort.removeEventListener('change', renderGrid);
     },
   };

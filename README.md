@@ -2,18 +2,18 @@
 
 把自己的 **Live2D 或 BongoCat 模型**变成 Coo / Coopanion 桌宠。拖入模型文件夹或 ZIP（包括旧版 `Bongo-Cat-Mver` 素材包），就能快速打包并安装。普通 Live2D 支持通用动作自动适配、多栏装扮与套装预设编辑；BongoCat 采用独立的无 Pixi 原生轻量驱动与专属挂件管理面板。
 
-[下载 GitHub 发行包](https://github.com/as124da1231/cortico-world-figure/releases/latest) · [更新记录](CHANGELOG.md) · [问题反馈](https://github.com/as124da1231/cortico-world-figure/issues)
+[下载 4.4.5 安装包](https://registry.npmjs.org/cortico-world-figure/-/cortico-world-figure-4.4.5.tgz) · [更新记录](CHANGELOG.md) · [问题反馈](https://github.com/as124da1231/cortico-world-figure/issues)
 
 ## 安装
 
 新生成的 Live2D 和 BongoCat 形象包需要 Coo 0.2.14 或更新版本。
 
 - **扩展市场**　在 Coo 的「扩展」页搜索「Live2D 模型一键安装」或填写包名 `cortico-world-figure`。市场跟随 npm 发行版本。
-- **GitHub 发行包 / 本地目录安装**　下载发行页中的 `cortico-world-figure-*.tgz`（或克隆源码仓库）。Coo 的「本地目录」安装采用 `link:` 联接，不会自动替目标目录安装运行依赖，因此选择目录前需先在目录内安装运行依赖：发行包 `.tgz` 解压后进入 `package` 目录执行 `npm install --omit=dev`（克隆的源码目录含锁文件时执行 `npm ci --omit=dev`），再在 Coo「扩展 → 安装 → 本地目录」选择包含 `package.json` 的目录，重启 Coo 并在「World」页启用。例子如下。
+- **本地目录安装**　从上方链接下载 `cortico-world-figure-*.tgz`（或克隆源码仓库）。Coo 的「本地目录」安装采用 `link:` 联接，不会自动替目标目录安装运行依赖，因此选择目录前需先在目录内安装运行依赖：发行包 `.tgz` 解压后进入 `package` 目录执行 `npm install --omit=dev`（克隆的源码目录含锁文件时执行 `npm ci --omit=dev`），再在 Coo「扩展 → 安装 → 本地目录」选择包含 `package.json` 的目录，重启 Coo 并在「World」页启用。例子如下。
 
   ```powershell
   New-Item -ItemType Directory -Force .\figure-extension
-  tar -xzf .\cortico-world-figure-4.4.4.tgz -C .\figure-extension
+  tar -xzf .\cortico-world-figure-4.4.5.tgz -C .\figure-extension
   Push-Location .\figure-extension\package
   npm install --omit=dev
   Pop-Location
@@ -75,7 +75,9 @@ BongoCat 卡片点击「管理」打开专属的原生管理弹窗（不套用�
 
 主模型编排可试演模型参数动作。试演后对 Coo 说「把刚才的动作保存成抬脚」。保存后重新穿戴同一形象，默认模式也能直接调用「抬脚」。用旧版打包的形象先从 Figure 模型卡重新安装一次。
 
-Figure 在人形模型上复用 SoulLink 的连续表情、过渡和参数混合，在 BongoCat 挂件上复用 `easy-live2d` 的轻量模块化控制层。Coo 管理会话、回复和聊天记录。各第三方组件的许可与归属见 [NOTICE](NOTICE) 与 [workbench/NOTICE](workbench/NOTICE)。
+切换主模型编排或同步朗读后，如果 Coo 页头出现「前缀待重载」，点击重载即可更新当前会话的工具。
+
+Figure 在人形模型上复用 [SoulLink](https://github.com/nanlingyin/soullink-emotion-sdk) 的连续表情、过渡和参数混合，在 BongoCat 挂件上复用 `easy-live2d` 的轻量模块化控制层。Coo 管理会话、回复和聊天记录。各第三方组件的许可与归属见 [NOTICE](NOTICE) 与 [workbench/NOTICE](workbench/NOTICE)。
 
 ## 常见情况
 

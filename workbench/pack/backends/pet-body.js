@@ -1732,6 +1732,8 @@ export function createBody(host, opts = {}) {
     activePress = null;
   }
 
+  const moving = () => Boolean(activePress) || ACTIVE_TRAVEL_MODES.has(mode) || Boolean(activePulse) || Math.abs(faceVis - facing) > 0.05;
+
   function computeLayout() {
     const box = getBox();
     let rect = boxToStageRect(box);
@@ -1757,7 +1759,7 @@ export function createBody(host, opts = {}) {
       busy: isBusy(),
       pressing: Boolean(activePress),
       cursor: cursorStyle,
-      moving: Boolean(activePress) || ACTIVE_TRAVEL_MODES.has(mode) || Boolean(activePulse) || Math.abs(faceVis - facing) > 0.05,
+      moving: moving(),
       box: rect,
       hit: stageHits(),
       bubble: toStage(A.bubble[0], A.bubble[1] + bobOffset),
@@ -1775,6 +1777,7 @@ export function createBody(host, opts = {}) {
       renderFrame(draw);
     },
     layout: computeLayout,
+    isActive: () => moving() || isBusy(),
     toStage,
     travelTarget: () => ({
       x: clampWalkX(walkTargetX),
