@@ -46,7 +46,7 @@ test('saving locks binding mutations and a committed save survives list refresh 
  assert(!progress.hidden);assert.equal(progress.getAttribute('aria-valuenow'),'2');
  assert.match(e.doc.querySelector('.l2d-bind-save-status').textContent,/处理预览图片.*3\/4/);
  assert(e.button('保存中…').disabled);
- finish({buildId:'pack'});await new Promise(r=>setTimeout(r,5));assert(!e.doc.querySelector('dialog'));assert.equal(e.calls.filter(c=>c.method==='manualSave').length,1);assert(e.toasts.some(([s])=>s.includes('绑定已保存，模型包列表刷新失败')));
+ finish({buildId:'pack'});await new Promise(r=>setTimeout(r,5));assert(!e.doc.querySelector('dialog'));assert.equal(e.calls.filter(c=>c.method==='manualSave').length,1);assert(e.toasts.some(([s])=>s.includes('绑定已保存') && s.includes('重新打开工作台刷新模型包列表')));
 });
 test('save progress continues after a temporary status request failure', async t => {
  const stages = ['pack', Error('temporary disconnect'), 'images'];

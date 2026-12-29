@@ -21,8 +21,8 @@ function createWorkbenchPopups({ctx, shell, el, t, resultButton, resultBody, res
       const feedback = el('p', 'l2d-install-feedback');
       feedback.setAttribute('role', 'status');
       feedback.textContent = reinstalled
-        ? t('如果桌面正在穿戴这只形象，先换另一只再换回来，桌面才会加载改动。', 'If this figure is already worn, switch to another figure and back to load the changes.')
-        : t('穿戴后可在模型设置选择该形象，启用编排或语音口型。', 'Once worn, select the figure in Model settings to enable planning or audio lip sync.');
+        ? t('若正在使用该形象，请在「装扮」中切换到其他形象再切回来。', 'If this figure is already worn, switch to another figure and back to load the changes.')
+        : t('穿戴后，可在「模型设置」中选择该形象，用于动作编排和语音口型。', 'Once worn, select the figure in Model settings to enable planning or audio lip sync.');
       row.append(dress, configure);
       resultFeedback.append(row, feedback);
     }

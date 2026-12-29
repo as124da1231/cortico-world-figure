@@ -2,7 +2,7 @@
 
 把自己的 **Live2D 或 BongoCat 模型**变成 Coo / Coopanion 桌宠。拖入模型文件夹或 ZIP（包括旧版 `Bongo-Cat-Mver` 素材包），就能快速打包并安装。普通 Live2D 支持通用动作自动适配、多栏装扮与套装预设编辑；BongoCat 采用独立的无 Pixi 原生轻量驱动与专属挂件管理面板。
 
-[下载 4.4.5 安装包](https://registry.npmjs.org/cortico-world-figure/-/cortico-world-figure-4.4.5.tgz) · [更新记录](CHANGELOG.md) · [问题反馈](https://github.com/as124da1231/cortico-world-figure/issues)
+[下载 4.4.6 安装包](https://registry.npmjs.org/cortico-world-figure/-/cortico-world-figure-4.4.6.tgz) · [更新记录](CHANGELOG.md) · [问题反馈](https://github.com/as124da1231/cortico-world-figure/issues)
 
 ## 安装
 
@@ -13,7 +13,7 @@
 
   ```powershell
   New-Item -ItemType Directory -Force .\figure-extension
-  tar -xzf .\cortico-world-figure-4.4.5.tgz -C .\figure-extension
+  tar -xzf .\cortico-world-figure-4.4.6.tgz -C .\figure-extension
   Push-Location .\figure-extension\package
   npm install --omit=dev
   Pop-Location
@@ -21,7 +21,9 @@
 
 两种方式都需要重启 Coo，再从高级模式打开扩展。Figure 使用当前 Cortico World API 6，完整流程在 Windows 验证。生成封面和实时编辑需要本机 Chrome、Edge 或 Chromium。
 
-**首次使用 Live2D**　从「须知」阅读形象分发说明，再确认 Live2D Core 和 SDK 许可。Figure 校验固定版本的官方下载，在本机准备并缓存运行组件。已有确认和可用缓存会复用，缺失组件会补齐。Figure 仅为空壳运行与适配容器，不内置任何第三方模型资产；导入的 Live2D 或 BongoCat 模型须由用户自行确保已获原著作权人授权，严禁导入解包或违约提取资产。
+**首次使用 Live2D**　请使用自己制作或已获授权的模型。生成的 Live2D 形象包仅供本机使用，请勿上传或分享。在工作台「须知」中展开「使用与许可说明」，可查看 Core 和 SDK 许可。确认后，Figure 会先在本机查找可复用的运行组件，再从官方来源补齐缺少的文件。
+
+**离线安装运行组件**　从 [Live2D 官网](https://www.live2d.com/en/sdk/download/web/) 下载 Cubism SDK for Web 5-r.5 或 5-r.6。在工作台「须知」中选择导入 ZIP，选中原始压缩包即可，无需解压。扩展仅提取构建运行组件所需的文件。
 
 ## 一、导入、打包和穿戴
 
@@ -84,7 +86,7 @@ Figure 在人形模型上复用 [SoulLink](https://github.com/nanlingyin/soullin
 - **改了卡片内容，桌宠没有变化**　先从原卡重新安装，再在 Coo 装扮页切换形象。
 - **没有封面**　在「进展与结果」查看原因，检查封面设置和系统浏览器。仍可使用已成功打包的形象。
 - **朗读失败**　先在「文字转语音」试听当前服务，查看接口和音色提示。若有重复朗读，检查 Coo 或其他扩展是否也启用了回复朗读。
-- **Live2D 运行组件校验失败**　打开「须知」重试获取，Figure 会保留已有的有效缓存。
+- **Live2D 运行组件校验失败**　打开工作台「须知」查看缺少的组件，重试获取或导入官方 SDK 原始 ZIP。已校验的缓存会保留。
 - **反馈问题**　附上 Figure 与 Coo 版本、模型类型和复现步骤。优先附处理过的日志，请保留密钥和原始模型在本机。[GitHub Issues](https://github.com/as124da1231/cortico-world-figure/issues)
 
 ## 开发与许可

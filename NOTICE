@@ -14,7 +14,7 @@ Copyright (c) 2026 as124da1231
 
 Live2D 官方运行组件说明：
 - `Cubism Core`、`Cubism Web Framework` 和着色器均**不随本扩展安装包分发**。
-- 用户阅读并确认 Live2D 官方许可后，扩展在本机校验官方下载并准备本地缓存组件。Live2D 组件各自受 Live2D Inc. 许可协议约束（原文保留于 `workbench/pack/sdk/`）。
+- 用户阅读并确认 Live2D 官方许可后，扩展在本机校验官方下载、用户选择的官方 Web SDK 或已有组件，准备本地缓存。Live2D 组件各自受 Live2D Inc. 许可协议约束（原文保留于 `workbench/pack/sdk/`）。
 - 使用本功能在本机生成的 Live2D 形象包包含 `Live2D Cubism Core`，请仅在本机使用，请勿上传、分享或再次分发。
 - Generated figure packs contain Live2D Cubism Core. Use locally; do not upload, share or redistribute them.
 

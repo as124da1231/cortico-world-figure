@@ -14,14 +14,14 @@ Copyright (c) 2026 as124da1231
    Bongo-Cat-Mver 键码映射参考 https://github.com/ayangweb/BongoCat-Converter（MIT，Copyright (c) 2025 ayangweb）。
 
 3. Live2D Cubism SDK for Web
-   Framework 和着色器不随扩展 npm 包分发。源自 Live2D 官方 CubismWebFramework 5-r.5。
+   Framework 和着色器不随扩展 npm 包分发。源自 Live2D 官方 CubismWebFramework 5-r.5 或用户导入的官方 Web SDK 5-r.5、5-r.6。
    首次使用校验固定源码压缩包并在本机生成 framework.js 与 shaders.js。版权属于 Live2D Inc.。
    许可：Live2D Open Software License，原文见 pack/sdk/LICENSE-live2d-components.txt。
 
 4. Live2D Cubism Core
    二进制不随本扩展 npm 包分发。许可原文：pack/sdk/LICENSE-live2d-core.txt。
    版权属于 Live2D Inc.；许可：Live2D Proprietary Software License。
-   首次使用由用户确认后，从官方地址下载并校验，写入用户本地缓存。
+   首次使用由用户确认后，从官方地址下载或从本地官方 SDK 导入，经校验后写入本机缓存。
    打包时会复制进用户生成的本地形象包；请仅在本机使用，请勿上传、分享或再次分发。
 
 5. acorn、acorn-walk、fflate、pngjs、esbuild 与 Cortico

@@ -46,7 +46,7 @@ function mountPerformanceSettings(ctx, form, cfg, setMode) {
   const targetRow = el('label', 'l2d-setting-row l2d-desktop-target-row');
   const targetLabel = el('span', 'l2d-setting-label');
   targetLabel.append(el('span', null, t('已穿戴的形象', 'Worn figure')),
-    el('small', null, t('先在 Coo 穿戴。没有装扮记录时，可在这里指定编排和口型使用的形象。', 'Wear the figure in Coo. Select it here for planning and lip sync if wardrobe activity is unavailable.')));
+    el('small', null, t('先在 Coo「装扮」中穿戴形象。若未自动识别，可在这里手动选择。', 'Wear the figure in Coo. Select it here for planning and lip sync if wardrobe activity is unavailable.')));
   targetRow.append(targetLabel, desktopTarget);
   const importSource = button(t('导入原始模型', 'Import source model'), 'sm');
   action.append(dress, importSource, manage);
@@ -83,13 +83,13 @@ function mountPerformanceSettings(ctx, form, cfg, setMode) {
     const hint = !currentBody ? t('正在检查穿戴形象…', 'Checking the worn figure…')
         : mode === 'vocab' ? t('回到对话，直接说「眨一下眼」。', 'In chat, say “Wink once.”')
           : state === 'unavailable' ? t('暂时读不到桌宠状态，正在重试。', 'Pet status is unavailable. Retrying.')
-          : state === 'native-model' ? t('当前是 Live2D 桌宠直导的模型。请用 Figure 导入原始素材，再穿戴到 Coo 桌宠。', 'Import the source model in Figure and wear the pack on the Coo desktop pet.')
+          : state === 'native-model' ? t('当前模型由桌宠直接加载。请点击「导入原始模型」，安装后在「装扮」中穿戴。', 'Import the source model in Figure and wear the pack on the Coo desktop pet.')
           : state === 'choose-figure' ? currentBody.body === 'desktop-live2d-pet'
-            ? t('先在这只桌宠的装扮里穿戴 Figure 形象。', 'Wear a Figure pack on this desktop pet.')
-            : t('在 Coo 装扮穿戴 Live2D 形象，或在上方选择已穿戴的形象。', 'Wear a Live2D figure in Coo, or select the figure already worn above.')
+            ? t('请在这只桌宠的「装扮」中穿戴由 Figure 安装的形象。', 'Wear a Figure pack on this desktop pet.')
+            : t('请在「装扮」中穿戴 Live2D 形象，或在上方选择已穿戴的形象。', 'Wear a Live2D figure in Coo, or select the figure already worn above.')
           : state === 'check-pack' ? t('从 Figure 模型卡重装 Live2D 形象，或在装扮里换一个。', 'Reinstall the Live2D figure from its Figure card or choose another one in Dress up.')
           : state === 'render-failed' ? t('Coo 加载这个形象失败。可在装扮里重选，或从模型卡重装。', 'Coo could not load this figure. Select it again or reinstall it from its card.')
-          : state === 'reload' ? t('形象已重装。在 Coo 装扮里切到另一只，再切回此形象。', 'Figure reinstalled. Switch to another figure in Coo, then switch back.')
+          : state === 'reload' ? t('形象已重新安装。请在「装扮」中切换到其他形象再切回来。', 'Figure reinstalled. Switch to another figure in Coo, then switch back.')
           : mode === 'direct' && syncState ? syncState
           : independent && !snapshot ? t('正在读取编排服务…', 'Loading planner services…')
           : independent && !service?.ready ? t('形象已就绪，选择一个编排服务即可。', 'The figure is ready. Select a planner service.')

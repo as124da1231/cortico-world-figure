@@ -5,6 +5,8 @@
 - `live2dcubismcore.min.js` 从 [Live2D 官方托管地址](https://www.live2d.com/en/sdk/download/web/) 下载。
 - `framework.js` 和 `shaders.js` 从 [官方 CubismWebFramework 5-r.5 固定提交](https://github.com/Live2D/CubismWebFramework/commit/198a3769c26ca3d7b600e932590433badd392edd) 的源码在本机生成。
 
+- 也可选择原始的 Cubism SDK for Web 5-r.5 或 5-r.6 ZIP。扩展校验整个压缩包后，只读取 Core、Framework 源码和着色器。
+
 两套许可使用同一个确认入口。官方下载和缓存文件均校验 SHA-256。已确认许可的用户会复用已验证的旧文件，缺失时在首次使用前补齐。预览、封面和打包均使用本机准备好的运行组件。生成的 Live2D 形象包含运行组件及其许可文本，仅供本机使用。
 
 ## 沙箱约束（Coo 侧）

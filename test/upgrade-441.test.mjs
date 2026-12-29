@@ -404,6 +404,10 @@ test('humanoid wardrobe presets + lossless runtime refresh on outdated & pre-fix
 
   await installPack(packOut, figuresDir);
   await writeFile(join(figuresDir, manWithPresets.id, 'build.json'), JSON.stringify({
+    tool: 'cortico-live2d-pack', runtimeVersion:'4.4.5', sourceFormat:'live2d',
+  }));
+  assert.equal((await scanInstalledFigurePacks(figuresDir, join(process.cwd(), 'workbench', 'pack'))).outdated.length, 0);
+  await writeFile(join(figuresDir, manWithPresets.id, 'build.json'), JSON.stringify({
     tool: 'cortico-live2d-pack',
     runtimeVersion: '4.4.0',
     sourceFormat: 'live2d',

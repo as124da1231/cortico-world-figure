@@ -34,7 +34,7 @@ function mountWorkbenchLibrary({grid, search, filter, sort, countLabel, clearAll
     if (!state.builds.length) {
       const empty = el('div', 'l2d-empty');
       empty.append(el('span', 'l2d-empty-mark', '◇'), el('strong', null, t('还没有模型包', 'No packs yet')),
-        el('p', null, t('从上方导入模型，打包后即可安装。', 'Import a model above, then pack and install it.')));
+        el('p', null, t('在上方导入文件夹或 ZIP，再选择「一键安装」。', 'Import a model above, then pack and install it.')));
       grid.append(empty);
       return;
     }

@@ -91,8 +91,8 @@ function mountWorkbenchImport({ ctx, t, chooseFolder, chooseZip, folderInput, zi
   async function stageFolder(files, view) {
     if (isBusy() || isDisposed()) return;
     const picked = packFiles(files, 3);
-    if (!picked.length) { view.note(t('这里没有模型包', 'No model pack here'), t('没有找到 Live2D 模型或现成形象包', 'No Live2D model or figure pack found'), false); return; }
-    if (picked.length > FIGURE_IMPORT.files || picked.reduce((n, f) => n + (Number(f.file.size) || 0), 0) > FIGURE_IMPORT.folder) { view.note(t('目录过大', 'Folder too large'), t('请改用粘贴本机目录路径', 'Paste its local directory path instead'), true); return; }
+    if (!picked.length) { view.note(t('未找到模型', 'No model pack here'), t('请选择包含 .model3.json 或 figure.json 的文件夹。', 'No Live2D model or figure pack found'), false); return; }
+    if (picked.length > FIGURE_IMPORT.files || picked.reduce((n, f) => n + (Number(f.file.size) || 0), 0) > FIGURE_IMPORT.folder) { view.note(t('目录过大', 'Folder too large'), t('请复制模型文件夹的完整路径，粘贴到导入区。', 'Paste its local directory path instead'), true); return; }
     clearSource(); setBusy(true, t('读取文件夹…', 'Reading folder…'));
     view.loading(t('读取文件夹…', 'Reading folder…'));
     let token;

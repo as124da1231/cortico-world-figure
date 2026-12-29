@@ -110,10 +110,14 @@
 .l2d-notice-entry:hover{color:var(--ink-soft,#5c5c60)}
 .l2d-target{flex:1;min-width:0;color:var(--l2d-muted);font-size:10px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
 .l2d-license{display:grid;gap:6px;padding:10px 0;border-top:1px solid var(--l2d-line);font-size:11px;line-height:1.6;color:var(--l2d-soft)}
-.l2d-license-core.ok{grid-template-columns:minmax(0,1fr) auto;align-items:last baseline;gap:3px 12px}
+.l2d-notice-details{color:var(--l2d-soft);font-size:12px;line-height:1.65}
+.l2d-notice-details summary{cursor:pointer;width:fit-content;padding:4px 0}
+.l2d-notice-details p{margin:6px 0;overflow-wrap:anywhere}
+.l2d-runtime-actions,.l2d-runtime-components{display:flex;flex-wrap:wrap;align-items:center;gap:6px 12px}
+.l2d-runtime-components .verified{color:var(--l2d-muted)}
+.l2d-runtime-actions{margin-top:3px}
+.l2d-license-core.ok{gap:3px}
 .l2d-license-core-status{display:grid;gap:3px}
-.l2d-license-core.ok>.l2d-license-core-status{display:contents}
-.l2d-license-core.ok .l2d-license-title{grid-column:1/-1}
 .l2d-license-title{font-size:12px;color:var(--ink,#1b1a1e)}
 .l2d-license>button{justify-self:start}
 .l2d-license-docs{display:flex;align-items:baseline;flex-wrap:wrap;gap:4px 12px}

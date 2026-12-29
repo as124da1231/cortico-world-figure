@@ -16,6 +16,8 @@
 
 安装 Node.js 22 或更新版本。在仓库根目录运行 `npm ci`、`npm run build:ui`、`npm run check` 和 `npm test`。
 
+发布前，阅读并确认 Live2D Core 和 SDK 许可后，另行执行 `npm run check:runtime -- --license-accepted`。这项联网检查从空临时目录开始，用实际下载逻辑校验 Core，编译并校验 Framework 和着色器，结束后删除临时目录。运行时不会读取工作台或已安装形象的缓存。
+
 常规回归可以在未安装 Coo 的环境中运行。真实模型集成测试需要自己的模型和已校验的 Live2D 缓存。`L2D_CORE` 指向 Core 文件，同目录需包含 `framework.js` 和 `shaders.js`。
 
 ```powershell

@@ -5,10 +5,31 @@
  * 卡片：[安装][编辑][删除]；编辑弹层直接改 figure.json / profile.js，不重新打包。
  * 原始模型打包、现成形象包入库，均保留卡片上的安装操作。
  */
-const NOTICE_TEXT = {
-  zh: '本扩展仅为空壳运行与适配容器，不内置任何第三方模型；导入模型须自行确保已获原著作权人授权，严禁导入解包或违约提取资产。Live2D 运行组件从官方来源获取并保存在本机。生成的 Live2D 形象包包含 Cubism Core、Framework 和着色器，仅供本机使用，严禁上传或再分发。请保留模型、贴图和第三方组件各自的许可。',
-  en: 'This extension is an empty runtime and adaptation container and bundles no third-party models; ensure you hold proper authorization from the copyright holder for any imported model and never import unpacked or unauthorized assets. Live2D runtime components are obtained from official sources and stored locally. Generated Live2D figure packs include Cubism Core, Framework and shaders for local use only and must not be uploaded or redistributed. Keep the licenses for models, textures and third-party components.',
-};
+function appendFigureNotice(doc, body, t, links) {
+  const message = doc.createElement('p');
+  message.textContent = t(
+    '请使用自己制作或已获授权的模型。生成的 Live2D 形象包仅限本机使用，请勿上传或分享。',
+    'Use models you own or have permission to use. Keep generated Live2D packs on this device. Do not upload or share them.');
+  const details = doc.createElement('details');
+  details.className = 'l2d-notice-details';
+  const summary = doc.createElement('summary');
+  summary.textContent = t('使用与许可说明', 'Usage and licenses');
+  const rights = doc.createElement('p');
+  rights.textContent = t(
+    '扩展不附带模型。请遵守原作者的授权范围，不要导入未经许可提取的素材，并保留模型和贴图的许可信息。',
+    'No models are included. Follow the creator’s terms, keep model and texture licenses, and do not import unauthorized extracted assets.');
+  const sdk = doc.createElement('p');
+  sdk.textContent = t(
+    '首次打包时，经你同意，扩展会从 Live2D 官方来源获取 Cubism Core、Framework 和着色器，校验后缓存在本机。这些组件会随形象打包，请保留随附许可，不要再分发。',
+    'With your consent, Figure obtains Cubism Core, Framework and shaders from Live2D, verifies them and caches them locally. Generated packs include these components. Keep their licenses and do not redistribute the packs.');
+  const offline = doc.createElement('p');
+  offline.textContent = t(
+    '离线使用时，在工作台打开「须知」，导入官网的 Cubism SDK for Web 5-r.5 或 5-r.6 原始 ZIP，无需解压。',
+    'To work offline, open Notice in Workbench and import the original Cubism SDK for Web 5-r.5 or 5-r.6 ZIP from Live2D without extracting it.');
+  details.append(summary, rights, sdk, links, offline);
+  body.append(message, details);
+}
+
 function paintVersionBadge(button, version, acknowledged, t) {
   button.textContent = version ? `v${version}` : '…';
   const needsAcknowledgement = acknowledged === false;
@@ -94,9 +115,6 @@ function mountPanelVersion(ctx) {
     if (disposed || dialog) return;
     const body = doc.createElement('div');
     body.className = 'l2d-dialog-body';
-    const summary = doc.createElement('p');
-    summary.textContent = t(NOTICE_TEXT.zh, NOTICE_TEXT.en);
-    body.append(summary);
     const card = doc.createElement('div');
     card.className = 'l2d-license l2d-license-core';
     const status = doc.createElement('div');
@@ -116,7 +134,8 @@ function mountPanelVersion(ctx) {
     confirmLink.textContent = t('前往工作台确认须知', 'Acknowledge in Workbench');
     actions.append(confirmLink);
     paintRuntime = () => {
-      actions.hidden = core?.notice?.acknowledged !== false;
+      actions.hidden = core?.notice?.acknowledged !== false && core?.ok !== false;
+      if (core?.notice?.acknowledged) confirmLink.textContent = t('前往工作台获取组件', 'Get components in Workbench');
       card.classList.toggle('ok', core?.ok === true);
       runtime.textContent = core?.ok ? runtimeReadyText(core, t)
         : coreFailed ? t('暂时无法读取运行组件状态', 'Could not read runtime status')
@@ -139,7 +158,8 @@ function mountPanelVersion(ctx) {
       link.rel = 'noreferrer';
       links.append(link);
     }
-    card.append(status, links);
+    appendFigureNotice(doc, body, t, links);
+    card.append(status);
     body.append(card, actions);
     dialog = openFigureDialog(root, t('须知', 'Notice'), body, {
       closeLabel: t('关闭', 'Close'), variant: 'l2d-notice-popup',
@@ -265,8 +285,8 @@ function settingsForm(ctx, cfg, { autosave = false, onNotice, onSaved, isDispose
   let depend=()=>{};
   let performanceSettings;
   field('cover', t('生成封面', 'Generate cover'), t('同时自动调整模型取景', 'Also fits the model framing'), 'checkbox');
-  const quality = field('quality',t('画质','Quality'),t('画布随显示大小调整；原图不设软件精度上限。已有形象需重新打包安装。','Canvas follows display size; Original has no software cap. Repack existing figures to apply.'),'gear',[['economy',t('流畅','Smooth')],['balanced',t('标准','Standard')],['high',t('高清','HD')],['original',t('原图','Original')]]);
-  const texture = field('texture', t('贴图精度', 'Texture resolution'), t('原图档可调整；较小的贴图占用更少显存', 'Adjustable in Original mode; smaller textures use less VRAM'), 'gear', ['512','1024','2048','4096','original'].map(value=>[value,value==='original'?t('原精度','Original'):value+' px']));
+  const quality = field('quality',t('画质','Quality'),t('画布会随显示尺寸调整。更改画质后，请重新打包并安装。','Canvas follows display size; Original has no software cap. Repack existing figures to apply.'),'gear',[['economy',t('流畅','Smooth')],['balanced',t('标准','Standard')],['high',t('高清','HD')],['original',t('原图','Original')]]);
+  const texture = field('texture', t('贴图精度', 'Texture resolution'), t('选择「原图」后可单独调整。降低贴图精度可减少显存占用。', 'Adjustable in Original mode; smaller textures use less VRAM'), 'gear', ['512','1024','2048','4096','original'].map(value=>[value,value==='original'?t('原精度','Original'):value+' px']));
   let customTexture = cfg.texture || 'original';
   const syncQuality = () => {
     const editable = quality.value === '3';
@@ -285,10 +305,10 @@ function settingsForm(ctx, cfg, { autosave = false, onNotice, onSaved, isDispose
     texture.addEventListener(event,()=>{if(quality.value==='3'){customTexture=fields.get('texture').readValue();syncQuality();}});
   }
   syncQuality();
-  field('previewSize',t('预览精度','Preview resolution'),t('动作与装扮预览默认 1024；无上限时按设备能力渲染','Action and wardrobe previews default to 1024. Unlimited uses device limits.'),'gear',figurePreviewChoices(t));
+  field('previewSize',t('预览精度','Preview resolution'),t('动作和装扮预览默认使用 1024 px。预览卡顿时可降低精度。','Action and wardrobe previews default to 1024. Unlimited uses device limits.'),'gear',figurePreviewChoices(t));
   group = section(t('打包与安装', 'Packing and installation'));
   field('clean', t('清理', 'Clean'), '', 'checkbox');
-  field('autoDelete', t('安装后删除打包产物', 'Delete pack after installation'), t('仅在安装成功后执行，保留原始素材', 'Only after a successful install; source files are kept'), 'checkbox');
+  field('autoDelete', t('安装后删除打包产物', 'Delete pack after installation'), t('仅删除安装成功的模型包，保留原始素材。', 'Only after a successful install; source files are kept'), 'checkbox');
   const folder = field('figuresDir', t('安装目录', 'Install folder'), t('通常无需修改', 'Usually no change needed'), 'text');
   if (ctx.pickPath) {
     const picker = el('span', 'l2d-folder-control');
@@ -306,12 +326,12 @@ function settingsForm(ctx, cfg, { autosave = false, onNotice, onSaved, isDispose
     controls.push(browse);
   }
   group = section(t('动作适配', 'Action mapping'));
-  const mode = field('adaptationMode',t('适配方式','Adaptation mode'),t('无：仅通用配方；人工：预览并绑定；AI：交给 Coo 分析','None: generic recipes; Manual: preview and bind; AI: let Coo analyze'),'gear',[['none',t('无','None')],['manual',t('人工','Manual')],['ai','AI']]);
-  const gear = field('assistGear',t('分析方式','Analysis mode'),t('图片不受支持时自动使用文本','Falls back to text when the current model cannot use images'),'gear', [['text',t('文本','Text')],['auto',t('自动','Auto')],['image',t('文本＋图片','Text + images')]]);
-  const depth = field('assistDepth',t('适配深度','Adaptation depth'),t('仅文本＋图片时启用：基础取样、针对性补查、映射对照复核','Available with text + images: basic sampling, targeted inspection, mapping comparison'),'gear', [['quick',t('快速','Quick')],['standard',t('标准','Standard')],['deep',t('深入','Deep')]]);
-  const automatic = field('assistAuto',t('自动安装','Automatic installation'),t('满足安装条件后自动执行；需要确认时暂停','Install when requirements are met; pause for confirmation when needed'),'checkbox');
-  const confirmFallback = field('assistConfirmFallback',t('降级前确认','Confirm fallback'),t('需要沿用通用表现时先确认，默认直接继续','Ask before keeping generic behavior. Off by default.'),'checkbox');
-  const roots = field('modelRoots',t('模型搜索目录','Model search folders'),t('每行一个目录；用于按名字找模型','One folder per line, used when finding models by name'),'textarea');
+  const mode = field('adaptationMode',t('适配方式','Adaptation mode'),t('选「无」使用通用适配，选「人工」自行绑定，选「AI」由 Coo 分析。','None: generic recipes; Manual: preview and bind; AI: let Coo analyze'),'gear',[['none',t('无','None')],['manual',t('人工','Manual')],['ai','AI']]);
+  const gear = field('assistGear',t('分析方式','Analysis mode'),t('模型不支持图片时，自动改用文本分析。','Falls back to text when the current model cannot use images'),'gear', [['text',t('文本','Text')],['auto',t('自动','Auto')],['image',t('文本＋图片','Text + images')]]);
+  const depth = field('assistDepth',t('适配深度','Adaptation depth'),t('选择「文本＋图片」后可用。分析越深入，检查的画面越多。','Available with text + images: basic sampling, targeted inspection, mapping comparison'),'gear', [['quick',t('快速','Quick')],['standard',t('标准','Standard')],['deep',t('深入','Deep')]]);
+  const automatic = field('assistAuto',t('自动安装','Automatic installation'),t('适配完成后自动安装。需要你确认时会暂停。','Install when requirements are met; pause for confirmation when needed'),'checkbox');
+  const confirmFallback = field('assistConfirmFallback',t('降级前确认','Confirm fallback'),t('开启后，改用通用适配前会先征求你的确认。','Ask before keeping generic behavior. Off by default.'),'checkbox');
+  const roots = field('modelRoots',t('模型搜索目录','Model search folders'),t('每行填写一个目录，方便 Coo 按名称查找模型。','One folder per line, used when finding models by name'),'textarea');
   roots.placeholder = t('留空时只搜索最近使用的模型目录','Leave empty to search recently used model folders');
   group = section(t('运行时表演', 'Runtime performance'));
   performanceSettings = mountPerformanceSettings(ctx, group, cfg, value => changeSetting(performanceKey, value));
@@ -351,8 +371,8 @@ function settingsForm(ctx, cfg, { autosave = false, onNotice, onSaved, isDispose
       return true;
     } catch {
       if (!isDisposed()) {
-        status.textContent = t('档位已保存，会话工具待同步。', 'Mode saved. Conversation tools are pending.');
-        performanceSettings?.showSync(t('档位已保存，点下方「重试同步」后再开始对话。', 'Mode saved. Retry tool sync below before chatting.'));
+        status.textContent = t('设置已保存，会话工具待同步。', 'Mode saved. Conversation tools are pending.');
+        performanceSettings?.showSync(t('设置已保存。请点击「重试同步」后再开始对话。', 'Mode saved. Retry tool sync below before chatting.'));
         save.textContent = t('重试同步', 'Retry sync');
         save.hidden = false;
       }
@@ -391,7 +411,7 @@ function settingsForm(ctx, cfg, { autosave = false, onNotice, onSaved, isDispose
       }
     } catch (error) {
       if (!isDisposed() && (!autosave || changeVersion === version)) {
-        if (patch[performanceKey] === 'direct') performanceSettings?.showSync(t('档位保存失败，点下方重试。', 'Mode could not be saved. Retry below.'));
+        if (patch[performanceKey] === 'direct') performanceSettings?.showSync(t('保存失败，请点击下方按钮重试。', 'Mode could not be saved. Retry below.'));
         status.textContent = t('保存失败，请重试。', 'Save failed. Please retry.');
         save.hidden = false; if (autosave) save.textContent = t('重试保存', 'Retry save');
         ctx.ui.toast(String(error?.message || error), 'bad');
@@ -469,12 +489,20 @@ export default {
         const coreLicA = el('button', 'l2d-link', t('Core 许可', 'Core license'));
         const coreLicB = el('button', 'l2d-link', t('SDK 许可', 'SDK license'));
         const coreHome = el('button', 'l2d-link', t('打开官网', 'Download page'));
-        const coreGet = el('button', 'l2d-btn sm primary', t('同意并获取', 'Agree & fetch'));
+        const coreGet = el('button', 'l2d-btn sm primary', t('同意许可并获取', 'Agree & fetch'));
         const coreStatus = el('div', 'l2d-license-core-status');
         coreStatus.append(coreTitle, coreText);
         const coreLinks = el('span', 'l2d-license-docs');
         coreLinks.append(coreLicA, coreLicB, coreHome);
-        coreCard.append(coreStatus, coreLinks, coreGet);
+        const sdkInput = el('input');
+        sdkInput.type = 'file'; sdkInput.accept = '.zip'; sdkInput.hidden = true;
+        const sdkImport = el('button', 'l2d-btn sm');
+        sdkImport.type = coreGet.type = 'button';
+        const runtimeActions = el('div', 'l2d-runtime-actions');
+        const components = el('div', 'l2d-runtime-components');
+        components.setAttribute('role', 'status');
+        runtimeActions.append(coreGet, sdkImport, sdkInput);
+        coreCard.append(coreStatus, components, runtimeActions);
 
 
         let core = { ok: false };
@@ -498,38 +526,65 @@ export default {
         function paintCore() {
           if (disposed) return;
           coreCard.classList.toggle('ok', coreReady());
+          runtimeActions.hidden = coreReady();
+          coreGet.hidden = sdkImport.hidden = coreReady();
+          components.replaceChildren();
+          for (const [key, label] of [['coreOk','Core'],['frameworkOk','Framework'],['shadersOk',t('着色器','Shaders')]]) {
+            const ok = core[key] ?? coreReady();
+            components.append(el('span', ok ? 'verified' : '', label + (ok ? t(' 已校验',' verified') : t(' 待准备',' missing'))));
+          }
           if (coreReady()) {
             coreText.textContent = runtimeReadyText(core, t);
-            coreGet.hidden = true;
-          } else {
-            coreText.textContent = core.consentAt
-              ? t('已同意许可。首次使用时会自动补齐运行组件，也可在这里重试。', 'License accepted. Missing runtime components are restored on use, or you can retry here.')
-              : t('阅读 Core 和 SDK 许可后，点击「同意并获取」。扩展从 Live2D 官方来源获取组件并校验 SHA-256。', 'Read both licenses, then choose “Agree & fetch” to verify and prepare the runtime from official Live2D sources.');
-            coreGet.textContent = core.consentAt ? t('获取运行组件', 'Get runtime') : t('同意并获取', 'Agree & fetch');
-            coreGet.hidden = false;
+            return;
           }
+          coreText.textContent = core.consentAt
+            ? t('已确认许可，只会补齐缺少的组件。', 'License accepted. Only missing components will be restored.')
+            : t('同意 Core 和 SDK 许可后，可在线获取组件或导入官方 SDK 压缩包。', 'Accept the Core and SDK licenses to download the runtime or import an official ZIP.');
+          coreGet.textContent = core.consentAt ? t('获取运行组件', 'Get runtime') : t('同意许可并获取', 'Agree & fetch');
+          sdkImport.textContent = core.consentAt ? t('导入 SDK ZIP', 'Import SDK ZIP') : t('同意许可并导入 ZIP', 'Agree & import ZIP');
+          sdkImport.title = t('选择官网的 Cubism SDK for Web 5-r.5 或 5-r.6 原始 ZIP。', 'Select an original Cubism SDK for Web 5-r.5 or 5-r.6 ZIP.');
         }
 
-        coreGet.addEventListener('click', async () => {
+        async function prepareRuntime(file) {
           const flow = noticeDialog;
-          if (state.busy || !flow) return;
+          if (state.busy || !flow || disposed) return;
           flow.saving = true;
           flow.error.textContent = '';
           setBusy(true, t('准备 Live2D 运行组件…', 'Preparing Live2D runtime…'));
           try {
-            core = await (core.consentAt ? ctx.invoke('coreRestore', []) : ctx.invoke('coreAccept', [true]));
+            let result;
+            if (file) {
+              if (!/\.zip$/i.test(file.name) || !file.size || file.size > (core.sdkZipLimit || FIGURE_IMPORT.zip)) {
+                throw new Error(sdkImport.title);
+              }
+              const data = await file.arrayBuffer();
+              if (disposed || ctx.signal?.aborted) return;
+              result = await ctx.invoke('coreImport', [true, toBase64(data)]);
+            } else {
+              result = await (core.consentAt ? ctx.invoke('coreRestore', []) : ctx.invoke('coreAccept', [true]));
+            }
+            if (!result?.ok) throw new Error(t('运行组件未就绪', 'Runtime unavailable'));
+            core = result;
             paintCore();
             log.append(t('Live2D 运行组件已校验', 'Live2D runtime verified'), 'dim');
           } catch (e) {
+            if (disposed || ctx.signal?.aborted) return;
             const status = await ctx.invoke('core', []).catch(() => null);
             if (status) { core = status; paintCore(); }
-            flow.error.textContent = t('获取失败，可以重试或打开官网。', 'Could not prepare the runtime. Retry or open the download page. ') + text(e);
+            flow.error.textContent = text(e);
             log.append('! ' + text(e), 'warn');
           } finally {
             setBusy(false);
             flow.saving = false;
           }
           if (coreReady()) finishNotice(flow);
+        }
+        coreGet.addEventListener('click', () => void prepareRuntime());
+        sdkImport.addEventListener('click', () => { if (!state.busy && noticeDialog) sdkInput.click(); });
+        sdkInput.addEventListener('change', () => {
+          const file = sdkInput.files?.[0];
+          sdkInput.value = '';
+          if (file) void prepareRuntime(file);
         });
 
         const shell = el('section', 'l2d-sheet');
@@ -559,6 +614,7 @@ export default {
           versionCorner.disabled = !notice || state.busy;
           noticeEntry.hidden = !ack;
           if (noticeDialog) {
+            coreCard.hidden = !ack;
             noticeDialog.accept.hidden = ack;
             noticeDialog.accept.disabled = state.busy;
           }
@@ -574,7 +630,9 @@ export default {
               setBusy(false);
               paintCore();
               resume();
-            }).catch(error => {
+            }).catch(async error => {
+              if (disposed) return;
+              core = await ctx.invoke('core', []).catch(() => null) || core;
               if (disposed) return;
               setBusy(false);
               openNotice(resume, needsCore);
@@ -663,11 +721,11 @@ export default {
           const next = isInstalled ? t('在装扮页选中形象即可穿戴。', 'Select the figure in Dress up to wear it.')
             : !count ? t('导入后可打包或安装。', 'Import a model to pack or install it.')
             : request?.error || request?.canRetry ? t('分析尚未完成。查看进展，或重新提交。', 'Analysis did not finish. Check progress or retry.')
-            : request ? t('在「进展与结果」查看分析；如果需要确认，也在那边处理。', 'Check Progress & results for analysis and any decisions.')
+            : request ? t('打开「进展与结果」查看分析并确认方案。', 'Check Progress & results for analysis and any decisions.')
             : completed.size === count ? t('已加入模型包。可以从下方编辑，或直接安装。', 'Added to the library. Edit below or install directly.')
             : mode === 'manual' ? t('先预览动作和表情，确认绑定后保存模型包。', 'Preview motions and expressions, then save your bindings to a pack.')
             : mode === 'ai' ? t('提交给 Coo 分析动作和表情，再到「进展与结果」查看方案。', 'Ask Coo to map motions and expressions, then review its proposal in Progress & results.')
-            : !models.length ? t('加入模型包只保存到工作台；一键安装会同时安装到 Coo。', 'Add to library saves the pack here. Install now also installs it in Coo.')
+            : !models.length ? t('「加入模型包」会保存在工作台。「一键安装」还会把形象装到 Coo。', 'Add to library saves the pack here. Install now also installs it in Coo.')
             : t('可直接安装，也可先打包编辑。', 'Install now, or pack it to edit later.');
           if (guidanceText.textContent !== next) {
             guidanceText.textContent = next;
@@ -705,7 +763,7 @@ export default {
               : submission.waiting?.length ? t('已交给 Coo · 在「进展与结果」查看', 'Sent to Coo · See Progress & results')
                 : t('方案已生成 · 在「进展与结果」查看', 'Proposal ready · See Progress & results');
           sourceHint.textContent = sourceFeedback || (!count
-            ? t('支持 Live2D、BongoCat 和 Coo 形象包 · 可粘贴', 'Live2D, BongoCat or Coo packs. You can also paste.')
+            ? t('支持 Live2D、BongoCat 和 Coo 形象包，也可粘贴文件或路径。', 'Live2D, BongoCat or Coo packs. You can also paste.')
             : stagedWorkflow(staged).mode === 'ai' ? aiHint
                 : installedSources.size === count ? t('已安装 · 在「进展与结果」继续', 'Installed · Continue in Progress & results')
                 : completed.size === count ? t('已加入模型包列表，可编辑或安装', 'Added to packs; edit or install')
@@ -855,12 +913,12 @@ export default {
             const res = await ctx.invoke('refreshInstalledRuntimes', [updateIds]);
             if (disposed) return;
             const n = Array.isArray(res?.updated) ? res.updated.length : 0;
-            ui.toast(t(`已更新 ${n} 个形象。正在使用的形象切换一次即可生效。`, `Updated ${n} figure(s). Switch away and back to reload the current figure.`), 'ok');
+            ui.toast(t(`已更新 ${n} 个形象。若正在使用该形象，请在「装扮」中切换到其他形象再切回来。`, `Updated ${n} figure(s). Switch away and back to reload the current figure.`), 'ok');
             log.append(t(`运行时已更新 · ${n} 个已装形象`, `Updated runtime · ${n} installed figure(s)`), 'ok');
             if (seq === scanSeq) showRuntimeStatus(res);
           } catch (e) {
             if (!disposed) {
-              const reason = t('运行时更新中断，已完成的形象会保留。', 'Update interrupted. Completed updates are kept. ') + text(e);
+              const reason = t('更新中断。重试时只会更新尚未完成的形象。', 'Update interrupted. Completed updates are kept. ') + text(e);
               ui.toast(reason, 'bad');
               log.append(reason, 'bad');
               await refreshRuntimeBanner(true);
@@ -909,10 +967,10 @@ export default {
         function openNotice(resume, needsCore = false) {
           if (disposed || state.busy || !notice) return;
           const body = el('div', 'l2d-dialog-body');
-          body.append(el('p', null, t(NOTICE_TEXT.zh, NOTICE_TEXT.en)));
+          appendFigureNotice(doc, body, t, coreLinks);
           const error = el('p', 'has-error l2d-result-feedback');
           error.setAttribute('role', 'status');
-          const accept = el('button', 'l2d-btn primary', t('我已知晓，不再分发', 'I understand — no redistribution'));
+          const accept = el('button', 'l2d-btn primary', t('我已了解', 'I understand'));
           accept.type = 'button';
           const buttons = el('div', 'l2d-dialog-actions'); buttons.append(accept);
           const flow = {resume, needsCore, accept, error, saving:false, handle:null};
@@ -933,6 +991,7 @@ export default {
             try { notice = await ctx.invoke('noticeAccept', [notice.revision]); }
             catch (failure) { error.textContent = t('保存失败，可以重试。', 'Could not save. Try again. ') + text(failure); }
             finally { setBusy(false); flow.saving = false; }
+            if (notice?.acknowledged && needsCore && !coreReady()) coreGet.focus();
             finishNotice(flow);
           });
         }
@@ -1071,7 +1130,7 @@ export default {
           state.busy = locked;
           folderInput.disabled = locked;
           zipInput.disabled = locked;
-          coreGet.disabled = locked;
+          coreGet.disabled = sdkImport.disabled = sdkInput.disabled = locked;
           paintNotice();
           ctx.root.setAttribute('aria-busy', String(on));
           for (const b of [chooseFolder, chooseZip, settingsButton]) b.disabled = locked;
@@ -1123,7 +1182,7 @@ export default {
           if (state.busy) return;
           const ok = await ui.confirm({
             title: t('删除这份打包产物？', 'Delete this pack?'),
-            body: t('只删这一份打包，已安装的形象不受影响。', 'Only this pack folder is removed.'),
+            body: t('只删除工作台中的这份模型包，已安装的形象不受影响。', 'Only this pack folder is removed.'),
             danger: true,
           });
           if (!ok || disposed || state.busy) return;
@@ -1509,7 +1568,7 @@ export default {
           if (hasShellMaster) {
             const shellHead = el('div', 'l2d-shell-head');
             const masterLabel = el('label', 'l2d-label-row l2d-shell-master-row');
-            const masterHint = el('p', 'l2d-hint', t('统一控制立绘容器的拖拽形变、呼吸起伏与果冻弹跳；关闭后外框保持刚性静止。', 'Controls container sway, breathing scale and bounce; keeps the outer frame rigid when off.'));
+            const masterHint = el('p', 'l2d-hint', t('控制立绘整体的拖动形变、呼吸和弹跳。关闭后仍可播放模型原生动作。', 'Controls container sway, breathing scale and bounce; keeps the outer frame rigid when off.'));
             masterHint.id = 'l2d-shell-physics-hint';
             shellMaster.setAttribute('aria-describedby', masterHint.id);
             masterLabel.append(el('span', 'l2d-shell-title', t('启用外框物理动效', 'Outer shell physics')), shellMaster);
@@ -1525,7 +1584,7 @@ export default {
             label.htmlFor = drag.id;
             const reading = el('output', 'l2d-out');
             reading.setAttribute('for', drag.id);
-            const description = el('p', 'l2d-hint', t('调整拖起、移动和松手时的倾斜与形变幅度。0% 完全刚性，100% 为默认。', 'Adjusts tilt and deformation when picking up, dragging and releasing. 0% is rigid; 100% is default.'));
+            const description = el('p', 'l2d-hint', t('调整拖动和松手时的倾斜与形变。0% 关闭，默认 100%。', 'Adjusts tilt and deformation when picking up, dragging and releasing. 0% is rigid; 100% is default.'));
             description.id = 'l2d-drag-feedback-hint';
             drag.setAttribute('aria-describedby', description.id);
             const readDrag = () => {
@@ -1542,7 +1601,7 @@ export default {
           if (typeof d.breathingScale === 'boolean') {
             const scaleField = el('div', 'l2d-field');
             const scaleLabel = el('label', 'l2d-label-row');
-            const scaleHint = el('p', 'l2d-hint', t('让整张立绘随呼吸轻微缩放，播放纯原生动画期间自动平滑退让。', 'Gently scales the outer frame with breathing and yields automatically during pure native clips.'));
+            const scaleHint = el('p', 'l2d-hint', t('立绘随呼吸轻微缩放，播放原生动画时自动减弱。', 'Gently scales the outer frame with breathing and yields automatically during pure native clips.'));
             scaleHint.id = 'l2d-breathing-scale-hint';
             scaleBreath.setAttribute('aria-describedby', scaleHint.id);
             scaleLabel.append(el('span', 'l2d-label', t('立绘呼吸缩放', 'Figure breathing scale')), scaleBreath);
@@ -1553,7 +1612,7 @@ export default {
           if (typeof d.cartoonExtras === 'boolean') {
             const cartoonField = el('div', 'l2d-field');
             const cartoonLabel = el('label', 'l2d-label-row');
-            const cartoonHint = el('p', 'l2d-hint', t('切表情时的果冻弹跳，以及未绑定原生动作词时的外框摇摆代演（已绑原生资源自动让权）。', 'Expression bounce and cartoon sway fallback for unbound words (native bindings always take priority).'));
+            const cartoonHint = el('p', 'l2d-hint', t('切换表情时轻微弹跳。未绑定原生动作时，立绘会轻轻摇摆。', 'Expression bounce and cartoon sway fallback for unbound words (native bindings always take priority).'));
             cartoonHint.id = 'l2d-cartoon-extras-hint';
             cartoonSwitch.setAttribute('aria-describedby', cartoonHint.id);
             cartoonLabel.append(el('span', 'l2d-label', t('卡通附加反应', 'Cartoon shell extras')), cartoonSwitch);
@@ -1745,7 +1804,7 @@ export default {
             const throttleField = el('div', 'l2d-field');
             const throttleRow = el('label', 'l2d-label-row');
             throttleRow.append(el('span', 'l2d-label', t('空闲低功耗自动降帧', 'Low-power idle FPS throttling')), idleThrottleSwitch);
-            throttleField.append(throttleRow, el('p', 'l2d-hint', t('静置超过 45 秒自动降至 15 FPS，交互首帧立即恢复 60 FPS。', 'Drops to 15 FPS after 45s quiet and wakes immediately on interaction.')));
+            throttleField.append(throttleRow, el('p', 'l2d-hint', t('静置 45 秒后，绘制帧率降至每秒最多 15 帧。再次互动时恢复。', 'Drops to 15 FPS after 45s quiet and wakes immediately on interaction.')));
 
             const randField = el('div', 'l2d-field');
             randomModeSelect.id = 'l2d-edit-random-mode';
@@ -1869,7 +1928,7 @@ export default {
           editDirty = () => initialEdit() !== initialValues;
 
           const hint = el('div', 'l2d-hint', t(
-            '保存到模型包。重新安装后，若桌面正在穿戴这只形象，先换另一只再换回来。',
+            '保存后请从模型卡重新安装。若正在使用该形象，请切换到其他形象再切回来。',
             'Save to the pack and reinstall. If already worn, switch to another figure and back.',
           ));
           if (deferredIdleRuntimeSection) {
@@ -2040,7 +2099,7 @@ export default {
             const count = (result.models?.length || 0) + (result.packs?.length || 0);
             const problems = (result.problems || []).map(p => p.reason).filter(Boolean);
             if (!count) {
-              const reason = problems.join('；') || t('未找到 Live2D 模型或现成形象包', 'No Live2D model or figure pack found');
+              const reason = problems.join('；') || t('未找到模型。请选择包含模型入口文件的文件夹或 ZIP。', 'No Live2D model or figure pack found');
               sourceFeedback = reason;
               popups.reportResult(t('未找到可导入的模型，可重新选择。','No model could be imported. Choose again.'),[reason],true);
             } else {

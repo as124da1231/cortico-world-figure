@@ -2,7 +2,7 @@ import { copyFile, mkdir, readFile, readdir, stat, writeFile } from 'node:fs/pro
 import { join } from 'node:path';
 import { transform } from 'esbuild';
 
-export const PACK_RUNTIME_VERSION = '4.4.5';
+export const PACK_RUNTIME_VERSION = '4.4.6';
 
 const humanoidBackends = [
   'pet-body.js', 'live2d.js', 'native-actions.js', 'native-combination.js', 'wardrobe.js', 'wardrobe-slots.js',

@@ -120,7 +120,7 @@ test('performance settings explain which desktop pet needs a Figure pack', async
   } });
   const status = root.querySelector('.l2d-performance-readiness');
   assert.match(status.textContent,/Live2D 桌宠 · 内置 Coo/);
-  assert.match(status.textContent,/先在这只桌宠的装扮里穿戴/);
+  assert.match(status.textContent,/这只桌宠的「装扮」中穿戴由 Figure 安装的形象/);
 });
 
 test('the worn figure selector recovers after a temporary read failure', async t => {
@@ -687,11 +687,11 @@ test('the version opens a bounded notice and restores focus after consent', asyn
   assert.equal(root.querySelector('dialog.l2d-notice-popup').open,true);
   assert.equal(root.querySelector('.l2d-body dialog'),null);
   button('×').click();assert.equal(root.querySelector('dialog'),null);
-  version.click();button('我已知晓，不再分发').click();await tick();
+  version.click();button('我已了解').click();await tick();
   assert(version.classList.contains('ack'));assert.equal(version.title,'查看须知');
   assert.equal(document.activeElement,version);assert.equal(root.querySelector('dialog'),null);
   version.click();assert.match(root.querySelector('dialog').textContent,/Cubism Core、Framework 和着色器/);
-  assert.equal(button('我已知晓，不再分发').hidden,true);
+  assert.equal(button('我已了解').hidden,true);
   assert.equal(calls.filter(c=>c.method==='noticeAccept').length,1);
 });
 
@@ -740,8 +740,63 @@ test('acknowledged users can fetch a missing Core in the popup without repeating
   assert.match(root.querySelector('.l2d-status').textContent,/运行组件待获取/);
   assert.equal(root.querySelector('.l2d-license'),null);
   root.querySelector('.l2d-version-corner').click();
-  assert.equal(button('同意并获取').hidden,false);
-  assert.equal(button('我已知晓，不再分发').hidden,true);
+  assert.equal(button('同意许可并获取').hidden,false);
+  assert.equal(button('我已了解').hidden,true);
+});
+
+test('first notice stays short, hides details on reopen and does not consent to SDK downloads', async t => {
+  const {root,button,calls} = await mount(t, {core:false});
+  const open = () => root.querySelector('.l2d-version-corner').click();
+  open();
+  const details = root.querySelector('details.l2d-notice-details');
+  assert.equal(details.open,false);
+  assert.equal(details.querySelector('summary').textContent,'使用与许可说明');
+  assert.equal(root.querySelector('.l2d-license-core').hidden,true);
+  details.querySelector('summary').click();
+  assert.equal(details.open,true);
+  assert.match(details.textContent,/5-r\.6/);
+  button('我已了解').click();
+  await tick();
+  open();
+  assert.equal(root.querySelector('details.l2d-notice-details').open,false);
+  assert.equal(root.querySelector('.l2d-license-core').hidden,false);
+  assert(!calls.some(item=>['coreImport','coreAccept','coreRestore'].includes(item.method)));
+});
+
+test('a failed fetch displays partial status and SDK import resumes the original pack exactly once', async t => {
+  let consentAt = null;
+  const {root,button,calls,dom} = await mount(t, {
+    ack:true,core:false,
+    invoke(method){
+      if(method==='core')return {ok:false,coreOk:!!consentAt,frameworkOk:false,shadersOk:false,consentAt};
+      if(method==='importPaths')return {token:'sdk-test',models:[{dir:'role',title:'角色',kind:'live2d'}],packs:[]};
+      if(method==='coreAccept'){consentAt=1;throw Error('Framework 下载超时');}
+      if(method==='coreImport')return {ok:true,consentAt:1};
+      if(method==='importBuild')return {buildId:'role',log:[]};
+    }
+  });
+  paste(dom,root.querySelector('.l2d-drop-zone'),'G:/models/role');
+  await tick();
+  button('一键打包').click();
+  await tick();
+  button('同意许可并获取').click();
+  await tick();
+  assert.match(root.querySelector('.l2d-runtime-components').textContent,/Core 已校验.*Framework 待准备.*着色器 待准备/);
+  assert.match(root.querySelector('dialog .l2d-result-feedback').textContent,/下载超时/);
+  const input=root.querySelector('dialog input[type=file]');
+  assert.equal(button('导入 SDK ZIP').disabled,false);
+  const pick = name => {
+    Object.defineProperty(input,'files',{configurable:true,value:[{name,size:3,arrayBuffer:async()=>new Uint8Array([1,2,3]).buffer}]});
+    input.dispatchEvent(new dom.window.Event('change'));
+  };
+  pick('not-sdk.txt');
+  await tick();
+  assert(!calls.some(item=>item.method==='coreImport'));
+  pick('SDK.zip');
+  await tick();
+  assert.deepEqual(calls.find(item=>item.method==='coreImport').args,[true,'AQID']);
+  assert.equal(root.querySelector('.l2d-notice-popup'),null);
+  assert.equal(calls.filter(item=>item.method==='importBuild').length,1);
 });
 
 test('an existing SDK consent automatically restores missing runtime files before packing',async t=>{
@@ -1001,13 +1056,13 @@ test('failed consent save leaves warning visible and permits retry', async (t) =
   let fail = true;
   const { root, button } = await mount(t, { invoke: (m) => { if (m === 'noticeAccept' && fail) throw new Error('disk full'); } });
   root.querySelector('.l2d-version-corner').click();
-  button('我已知晓，不再分发').click(); await tick();
+  button('我已了解').click(); await tick();
   assert.equal(root.querySelector('.l2d-version-corner').textContent, 'v1.4.2');
   assert.ok(root.querySelector('.l2d-version-corner').classList.contains('unack'));
   assert.equal(root.querySelector('.l2d-version-corner').closest('.l2d-notice-dock'), null);
-  assert.equal(button('我已知晓，不再分发').disabled, false);
+  assert.equal(button('我已了解').disabled, false);
   assert.match(root.querySelector('dialog .l2d-result-feedback').textContent,/disk full/);
-  fail = false; button('我已知晓，不再分发').click(); await tick();
+  fail = false; button('我已了解').click(); await tick();
   assert.equal(root.querySelector('.l2d-version-corner').textContent, 'v1.4.2');
 });
 
@@ -1020,7 +1075,7 @@ test('packing requires a source; installation of an existing card does not requi
   button('安装').click();await tick();
   assert(document.querySelector('dialog.l2d-notice-popup').open);
   assert(!calls.some(c=>c.method==='install'));
-  button('我已知晓，不再分发').click();await tick();
+  button('我已了解').click();await tick();
   assert.deepEqual(calls.filter(c=>c.method==='install').map(c=>c.args),[['','sample-1']]);
 });
 
@@ -1773,7 +1828,7 @@ test('the pack editor saves horizontal flipping independently and a reinstall ex
  await tick();
  const receipt=root.querySelector('dialog[open] .l2d-install-next');
  assert.equal(receipt.querySelector('a[href="#/dress"]').textContent,'前往装扮重新穿戴');
- assert.match(receipt.parentElement.querySelector('.l2d-install-feedback').textContent,/先换另一只再换回来/);
+ assert.match(receipt.parentElement.querySelector('.l2d-install-feedback').textContent,/「装扮」中切换到其他形象再切回来/);
 });
 
 test('drag feedback displays its bounds and saves zero independently', async t => {

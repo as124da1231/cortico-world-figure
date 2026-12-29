@@ -154,14 +154,14 @@ test('desktop voice readiness updates in place without interrupting a volume adj
     await new Promise(resolve => setImmediate(resolve));
   };
   assert.equal(button.disabled, true);
-  assert.match(root.querySelector('.l2d-voice-message').textContent, /切换到支持语音/);
+  assert.match(root.querySelector('.l2d-voice-message').textContent, /穿戴支持语音的形象/);
   volume.value = '0.6';
   volume.dispatchEvent(new dom.window.Event('input',{bubbles:true}));
   Object.assign(state,{playbackReady:true,timingReady:true});
   await refresh();
   assert.equal(button.disabled, false);
   assert.equal(timing.options[1].disabled, false);
-  assert.match(root.querySelector('.l2d-voice-message').textContent, /当前可播放语音/);
+  assert.match(root.querySelector('.l2d-voice-message').textContent, /语音可用.*口型.*重新安装/);
   assert.equal(volume.value, '0.6');
   Object.assign(state,{playbackReady:false,timingReady:false});
   await refresh();

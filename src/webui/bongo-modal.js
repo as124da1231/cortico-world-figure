@@ -70,7 +70,7 @@ async function openBongoManagerDialog({
   pHelp.id = 'l2d-bongo-placement-help';
   pField.setAttribute('aria-describedby', pHelp.id);
   for (const [val, label, detail] of [
-    ['pin', t('定点挂件', 'Pinned spot'), t('拖到屏幕任意位置松手即稳稳停住（桌搭推荐）。', 'Stays wherever you place it on screen (recommended).')],
+    ['pin', t('定点挂件', 'Pinned spot'), t('拖动后松手，形象会停在当前位置。', 'Stays wherever you place it on screen (recommended).')],
     ['floor', t('贴底边', 'Screen bottom'), t('在空白处松手自动贴回屏幕任务栏底边。', 'Rests along the bottom edge of the screen.')],
     ['free', t('自由高度', 'Free height'), t('支持停留在任意高度，并可叠加窗口与屏幕边缘磁吸。', 'Rests at any screen height with optional edge docking.')],
   ]) {
@@ -190,14 +190,14 @@ async function openBongoManagerDialog({
     makeSwitch(
       'l2d-bongo-mirror',
       t('画面水平镜像', 'Flip widget horizontally'),
-      t('翻转猫咪与桌垫朝向（适合摆在屏幕左/右角落朝内构图；鼠标跟手方向会自动同步补偿）。', 'Flips the scene horizontally and automatically compensates cursor direction.'),
+      t('水平翻转猫咪和桌垫，猫爪仍会跟随鼠标。', 'Flips the scene horizontally and automatically compensates cursor direction.'),
       settings.mirror,
       (v) => { settings.mirror = v; },
     ),
     makeSwitch(
       'l2d-bongo-mouse-mirror-x',
       t('反转鼠标左右（面对面模式）', 'Invert horizontal cursor (face-to-face mode)'),
-      t('默认同向跟手（鼠标往右移，猫爪与视线往画面右移）；开启后改为原版直播「面对面」反向移动。', 'By default the paw and gaze move in the same screen direction as your cursor; turn on for face-to-face opposite mode.'),
+      t('默认跟随鼠标方向。开启后，猫爪和视线会向相反的方向移动。', 'By default the paw and gaze move in the same screen direction as your cursor; turn on for face-to-face opposite mode.'),
       settings.mouseMirrorX,
       (v) => { settings.mouseMirrorX = v; },
     ),
@@ -225,7 +225,7 @@ async function openBongoManagerDialog({
     makeSwitch(
       'l2d-bongo-idle-throttle',
       t('空闲低功耗自动降帧', 'Low-power idle FPS throttling'),
-      t('无动作与指针移动超过 45 秒后自动降至 15 FPS 省电，移动鼠标首帧立即恢复 60 FPS。', 'Drops to 15 FPS after 45s quiet and wakes to 60 FPS immediately on cursor movement.'),
+      t('静置 45 秒后，绘制帧率降至每秒最多 15 帧。移动鼠标时恢复。', 'Limits drawing to 15 FPS after 45 seconds of inactivity. Moving the pointer restores normal drawing.'),
       settings.idleThrottle,
       (v) => { settings.idleThrottle = v; },
     ),
@@ -394,7 +394,7 @@ async function openBongoManagerDialog({
   card.append(editTabs, editScroll);
 
   const footHint = el('div', 'l2d-hint', t(
-    '保存到模型包。重新安装后，若桌面正在穿戴这只形象，先换另一只再换回来即可生效。',
+    '保存后请从模型卡重新安装。若正在使用该形象，请切换到其他形象再切回来。',
     'Save to the pack and reinstall. If currently worn, switch to another figure and back.',
   ));
   const actionsBar = el('div', 'l2d-modal-actions');

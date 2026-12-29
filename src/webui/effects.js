@@ -39,7 +39,7 @@ const effectsGallery = {
     const themeHeading = el('h3', null, t('主题配色', 'Theme colours'));
     themeHeading.id = 'l2d-theme-heading';
     const themeHint = el('p', null, t(
-      '可多选随形象包带入的主题，安装后在 Coo「装扮 → 配色」切换。',
+      '可选择多个主题。安装后在 Coo「装扮 → 配色」中切换。',
       'Include multiple themes in the pack, then switch between them under Dress up → Colours.',
     ));
     themeHint.id = 'l2d-theme-hint';
@@ -65,7 +65,7 @@ const effectsGallery = {
     const axesHeading = el('h3', null, t('随包快捷轴', 'Included shortcut axes'));
     axesHeading.id = 'l2d-axes-heading';
     const axesHint = el('p', null, t(
-      '勾选后可在 Coo「装扮」中切换。已有形象可用下方的「同步到已装形象」。',
+      '在 Coo「装扮」中切换已勾选的选项。已有形象可点击下方「同步到已装形象」。',
       'Choose which controls appear in Dress up. Use Sync below to apply them to installed figures.',
     ));
     axesHint.id = 'l2d-axes-hint';
@@ -91,7 +91,7 @@ const effectsGallery = {
     const heading = el('h3', null, t('随包特效', 'Included effects'));
     heading.id = 'l2d-effects-heading';
     intro.append(heading, el('p', null, t(
-      '勾选随包安装的特效，在 Coo 装扮里切换；同时勾选「无特效」可随时在装扮页关掉粒子。',
+      '在「装扮」中切换已选特效。勾选「无特效」后，也可以随时关闭特效。',
       'Choose which effects to include; check No effects alongside others to toggle particles off in Dress up.',
     )));
     const sizes = el('fieldset', 'l2d-effect-sizes');

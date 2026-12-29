@@ -762,7 +762,10 @@ export async function scanInstalledFigurePacks(figuresDir: string, _runtimeDir: 
       try { return parseFigureJson(data); } catch { return null; }
     }));
     if (build?.tool !== 'cortico-live2d-pack' || !manifest?.id) return;
-    if (build.runtimeVersion === PACK_RUNTIME_VERSION && await hasCurrentBackend(dir, build.sourceFormat)) return;
+    // 4.4.6 changes SDK preparation only. Existing 4.4.5 packs run the same backend.
+    const current = build.runtimeVersion === PACK_RUNTIME_VERSION
+      || (PACK_RUNTIME_VERSION === '4.4.6' && build.runtimeVersion === '4.4.5');
+    if (current && await hasCurrentBackend(dir, build.sourceFormat)) return;
     outdated.push({
       id: String(manifest.id),
       dir,

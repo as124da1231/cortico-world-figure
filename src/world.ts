@@ -42,7 +42,7 @@ import {wardrobeConfig} from '../workbench/pack/backends/wardrobe.js';
 import { FigureVoice, type VoiceConfig } from './voice.ts';
 import { DesktopSelection, FIGURE_ID, type DesktopBodyLookup } from './desktop-body.ts';
 import { CORE_HOME, CORE_FILE, CORE_URLS, CORE_VERSION, LICENSE_FILES } from './core.ts';
-import { cubismRuntimeState, ensureCubismRuntime, restoreCubismFramework } from './cubism-runtime.ts';
+import { cubismRuntimeState, ensureCubismRuntime, restoreCubismRuntime, importCubismSdk, SDK_ZIP_LIMIT } from './cubism-runtime.ts';
 import { bongoDetail, saveBongoPack } from './bongo-manager.ts';
 
 const PACKAGE_DIR = fileURLToPath(new URL('..', import.meta.url));
@@ -300,7 +300,7 @@ export class Live2dWorld implements World {
     }
     const sdk = this.coreDir();
     if (this.state.coreConsentAt && !(await cubismRuntimeState(sdk)).ok) {
-      try { await restoreCubismFramework(sdk, await this.previousFrameworkDirs()); }
+      try { await restoreCubismRuntime(sdk, await this.previousSdkDirs()); }
       catch (error) { this.say(`! 暂未恢复 Live2D 缓存：${errText(error)}`); }
     }
     this.coreReady = (await cubismRuntimeState(sdk)).ok;
@@ -634,8 +634,8 @@ export class Live2dWorld implements World {
         if (!committed) await rm(parent, { recursive: true, force: true }).catch(() => {});
       }
     }
-    if (method === 'coreAccept' || method === 'coreRestore') {
-      if (method === 'coreAccept') {
+    if (method === 'coreAccept' || method === 'coreRestore' || method === 'coreImport') {
+      if (method !== 'coreRestore') {
         if (args[0] !== true) throw new Error('需要先同意 Live2D 许可');
         if (!this.state.coreConsentAt) {
           this.state.coreConsentAt = Date.now();
@@ -643,7 +643,21 @@ export class Live2dWorld implements World {
           catch (error) { delete this.state.coreConsentAt; throw error; }
         }
       }
-      await this.prepareCubismRuntime();
+      if (method === 'coreImport') {
+        const encoded = args[1];
+        if (typeof encoded !== 'string' || !encoded) throw new Error('请选择 Cubism SDK for Web 原始 ZIP。');
+        importPayloadSize(encoded, SDK_ZIP_LIMIT, '文件过大，请选择官方 Web SDK 5-r.5 或 5-r.6 原始 ZIP。');
+        const dir = this.coreDir();
+        if (this.cubismPreparation.has(dir)) throw new Error('运行组件正在准备，请稍后重试。');
+        const pending = importCubismSdk(dir, Buffer.from(encoded, 'base64'));
+        this.cubismPreparation.set(dir, pending);
+        try {
+          await pending;
+          if (dir === this.coreDir()) this.coreReady = true;
+        } finally { this.cubismPreparation.delete(dir); }
+      } else {
+        await this.prepareCubismRuntime();
+      }
       return this.corePayload();
     }
     if (method === 'importStage') {
@@ -1544,7 +1558,7 @@ export class Live2dWorld implements World {
     return join(this.workRoot(), 'sdk');
   }
 
-  private async previousFrameworkDirs(): Promise<string[]> {
+  private async previousSdkDirs(): Promise<string[]> {
     const known = [...(this.state.builds ?? []).map(record => record.packDir)];
     if (this.state.install?.target) known.unshift(this.state.install.target);
     const figures = await resolveFigures(this.opts.getConfig(), this.opts.dataDir).catch(() => null);
@@ -1563,7 +1577,7 @@ export class Live2dWorld implements World {
     if (!this.state.coreConsentAt) throw new Error('请先在「须知」中同意 Live2D Core / SDK 许可并获取运行组件');
     let pending = this.cubismPreparation.get(dir);
     if (!pending) {
-      pending = this.previousFrameworkDirs()
+      pending = this.previousSdkDirs()
         .then(previous => ensureCubismRuntime(dir, previous, line => this.say(line)))
         .finally(() => this.cubismPreparation.delete(dir));
       this.cubismPreparation.set(dir, pending);
@@ -1592,6 +1606,7 @@ export class Live2dWorld implements World {
       version: CORE_VERSION,
       urls: CORE_URLS,
       home: CORE_HOME,
+      sdkZipLimit: SDK_ZIP_LIMIT,
       consentAt: this.state.coreConsentAt ?? null,
     };
   }

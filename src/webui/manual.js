@@ -443,10 +443,10 @@ async function openBindingEditor(ctx,method,args,onSaved,onClosed) {
   wordSubsGroup.setAttribute('aria-label',t('自动触发来源','Auto trigger sources'));
   const subCooBtn=el('button','figure-word-sub',t('Coo 调用','Coo'));
   subCooBtn.type='button';subCooBtn.dataset.wordSub='coo';subCooBtn.setAttribute('role','checkbox');
-  subCooBtn.title=t('允许 Coo 在对话回复与情绪表达中调用此词条','Allow Coo to invoke this word during replies');
+  subCooBtn.title=t('允许 Coo 在对话中使用此词条。','Allow Coo to invoke this word during replies');
   const subIdleBtn=el('button','figure-word-sub',t('待机自发','Idle'));
   subIdleBtn.type='button';subIdleBtn.dataset.wordSub='idle';subIdleBtn.setAttribute('role','checkbox');
-  subIdleBtn.title=t('允许桌面漫游、抚摸与定时闲置时自发抽中此词条','Allow desktop roam, petting and timed idle to pick this word');
+  subIdleBtn.title=t('桌宠漫游、被抚摸或待机时，可以随机触发此词条。','Allow desktop roam, petting and timed idle to pick this word');
   wordSubsGroup.append(subCooBtn,subIdleBtn);
   const batchIdleBtn=el('button','figure-word-batch');
   batchIdleBtn.type='button';batchIdleBtn.dataset.wordBatch='idle';
@@ -488,7 +488,7 @@ async function openBindingEditor(ctx,method,args,onSaved,onClosed) {
     batchIdleBtn.disabled=!editable||!targets.length;
     batchIdleBtn.textContent=anyIdleOn?t('全关待机','Mute all idle'):t('恢复待机','Restore idle');
     batchIdleBtn.title=anyIdleOn
-      ? t('一键关闭全部词条的待机自发（保留 Coo 对话调用与手动互动池）','Disable idle auto-triggers for all words while keeping Coo replies and manual pools')
+      ? t('关闭所有词条的待机触发，保留对话和手动互动。','Disable idle auto-triggers for all words while keeping Coo replies and manual pools')
       : t('恢复全部词条的待机自发权限','Re-enable idle auto-triggers for all words');
   }
   batchIdleBtn.onclick=()=>{
@@ -632,7 +632,7 @@ async function openBindingEditor(ctx,method,args,onSaved,onClosed) {
         if(!canEdit()||!studio)return;
         let currentTargetPart = appendToPart;
         activePickMode = currentTargetPart ? 'append-mesh' : 'new-mesh';
-        ctx.ui?.toast?.(t('在角色身上悬停查看网格，点击可连续多选/取消多块网格，完成后点「完成点选」','Hover over the figure to inspect meshes; click to toggle multiple meshes, then click Done.'), 'ok');
+        ctx.ui?.toast?.(t('移动鼠标查看网格，点击选中，再次点击取消。选好后点击「完成点选」。','Hover over the figure to inspect meshes; click to toggle multiple meshes, then click Done.'), 'ok');
         studio.setPickTool({
           mode:'mesh',
           onPicked(picked){
@@ -673,7 +673,7 @@ async function openBindingEditor(ctx,method,args,onSaved,onClosed) {
           touchParts.push(created);interactionType='part:'+created.id;changed();paintTargets();paintResources(0);return;
         }
         activePickMode=replacePart?'replace-box':'new-box';
-        ctx.ui?.toast?.(t('请在中央预览画面按住鼠标拖出部位框选范围','Drag a rectangle over the desired body part on the preview'), 'ok');
+        ctx.ui?.toast?.(t('在预览中拖动鼠标，框选角色部位。','Drag a rectangle over the desired body part on the preview'), 'ok');
         studio.setPickTool({
           mode:'box',
           onBox(box){
@@ -807,7 +807,7 @@ async function openBindingEditor(ctx,method,args,onSaved,onClosed) {
         const displayName=activePart.nameZh?.trim()||activePart.nameEn?.trim();
         const cooNote=activePart.reportToCoo&&displayName
           ? t(`点按此部位时，Coo 将收到「碰在${displayName}上」。`,`Tapping this part tells Coo it was touched on “${displayName}”.`)
-          : t('未开启向 Coo 报告，点按此部位仅触发本地反应池，不会把内部代号发给 Coo。','Reporting to Coo is off; tapping plays local reactions without sending raw IDs to Coo.');
+          : t('点按此部位只会播放本地反应，不会通知 Coo。','Reporting to Coo is off; tapping plays local reactions without sending raw IDs to Coo.');
         binding.replaceChildren(
           el('p','figure-interaction-summary',t(`部位反应池 · ${activePart.pool.length} 项`,`Part pool · ${activePart.pool.length} items`)),
           el('p','l2d-bind-note',cooNote),
@@ -1309,7 +1309,7 @@ async function openBindingEditor(ctx,method,args,onSaved,onClosed) {
     presetSec.setAttribute('aria-label', t('套装预设', 'Outfit presets'));
     presetSec.append(el('h3', 'l2d-wardrobe-heading', t('套装预设（一键换整套）', 'Outfit presets')));
     if (!activeGroups.length) {
-      presetSec.append(el('p', 'l2d-bind-note', t('先为上方任意分组添加选项，即可将多栏装扮组合存为套装预设。', 'Add options to at least one group above to save multi-slot outfit presets.')));
+      presetSec.append(el('p', 'l2d-bind-note', t('先为装扮分组添加选项，再把当前搭配存为套装。', 'Add options to at least one group above to save multi-slot outfit presets.')));
     } else {
       for (const pr of presets) {
         const matchesCurrent = activeGroups.every(g => (picks[g.id] || 'default') === (pr.pick?.[g.id] || 'default'));
@@ -1546,7 +1546,7 @@ async function openBindingEditor(ctx,method,args,onSaved,onClosed) {
       const saved=t('绑定已保存，可从卡片安装','Bindings saved. Install from the pack card.');
       if(result?.warn)ctx.ui.toast(saved+' · '+result.warn);
       else ctx.ui.toast(saved,'ok');
-      try{await onSaved?.(result);}catch{ctx.ui.toast(t('绑定已保存，模型包列表刷新失败，请稍后重新打开页面','Bindings saved; the pack list could not refresh. Reopen the page later.'),'bad');}
+      try{await onSaved?.(result);}catch{ctx.ui.toast(t('绑定已保存。请重新打开工作台刷新模型包列表。','Bindings saved; the pack list could not refresh. Reopen the page later.'),'bad');}
     }
     catch(error){if(alive()){const message=String(error.message||error);if(sessionError(message))expireSession(message);else hint.textContent=message;ctx.ui.toast(message,'bad');}}
     finally{saveProgressTimer?.dispose();saving=false;skippingImages=false;if(alive()){syncControls();paintSelection();}}

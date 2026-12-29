@@ -436,7 +436,7 @@ function mountVoiceControls(ctx, section, transport, feedback, initial) {
   status.setAttribute('role', 'status');
   const controls = [
     ['voiceEnabled', t('朗读桌宠回复', 'Read desktop pet replies'), ''],
-    ['voiceTiming', t('朗读时机', 'Narration timing'), t('同步档等到首声再显示气泡。', 'Sync waits for audio to start before showing the bubble.')],
+    ['voiceTiming', t('朗读时机', 'Narration timing'), t('选择同步朗读后，气泡会在语音开始播放时出现。', 'Sync waits for audio to start before showing the bubble.')],
     ['voiceVolume', t('播放音量', 'Playback volume'), '', { min: 0, max: 1, step: .01 }],
     ['voiceLipSync', t('口型跟随音频', 'Audio-driven lip sync'), t('关闭时使用原有的气泡口型', 'Turn off to use the existing bubble timing')],
     ['voiceMouthGain', t('张嘴幅度', 'Mouth opening gain'), t('调高后，轻声时张嘴更明显。', 'Higher values make quiet speech more expressive.'), MOUTH_GAIN],
@@ -505,7 +505,7 @@ function mountVoiceControls(ctx, section, transport, feedback, initial) {
     input.options[1].disabled = !ready;
     description.textContent = ready ? hint : value === 'sync'
       ? t('当前设备使用快速播报，同步设置会保留。', 'This device uses fast narration and keeps your sync preference.')
-      : t('当前设备支持快速播报，暂无法对齐气泡起点。', 'Fast narration is available on this device. Bubble timing sync is unavailable.');
+      : t('当前设备仅支持快速播报，暂不支持气泡同步。', 'Fast narration is available on this device. Bubble timing sync is unavailable.');
   }
   function controlValue(key) {
     return pending[key] ?? inFlight[key] ?? snapshot?.controls[key] ?? VOICE_CONTROLS[key];
@@ -546,12 +546,12 @@ function mountVoiceControls(ctx, section, transport, feedback, initial) {
       ? t('选择要用于朗读的服务。', 'Choose a service for narration.')
       : '';
     if (snapshot.services.find(service => service.id === snapshot.selectedId)?.ready === false) {
-      return t('当前服务的配置还未完成。', 'Complete the current service settings.');
+      return t('请补全当前语音服务的设置。', 'Complete the current service settings.');
     }
-    if (!(snapshot.playbackReady ?? snapshot.bodyReady)) return t('请切换到支持语音的 Figure 形象。已有打包卡片可以重新安装。',
+    if (!(snapshot.playbackReady ?? snapshot.bodyReady)) return t('请穿戴支持语音的形象。旧版形象可从工作台的模型卡重新安装。',
       'Switch to a supported Figure. Reinstall from its pack card to refresh an older runtime.');
     return snapshot.message || (!snapshot.bodyReady
-      ? t('当前可播放语音。流式口型需要已更新的 Figure 形象。', 'Voice playback is available. Streaming lip sync needs an updated Figure.')
+      ? t('语音可用。要让口型跟随语音，请从模型卡重新安装形象。', 'Voice playback is available. Streaming lip sync needs an updated Figure.')
       : '');
   }
   async function save() {

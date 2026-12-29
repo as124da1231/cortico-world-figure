@@ -502,7 +502,7 @@ async function startStudio() {
     for (const [key, value] of Object.entries(data.theme.colors)) root.style.setProperty('--' + key, value);
   }
   document.title = data.title + ' · Figure';
-  const showSaved = result => showStudioResult(studioText('已保存', 'Saved'), studioText('回到 Coo，从原模型卡安装即可应用。', 'Return to Coo and install from the original figure card.'), result?.warn);
+  const showSaved = result => showStudioResult(studioText('已保存', 'Saved'), studioText('返回 Coo 工作台，点击原模型卡上的「安装」应用更改。', 'Return to Coo and install from the original figure card.'), result?.warn);
   if (first.saved) {
     showSaved(first.saved);
     void closeLease().catch(() => {});
@@ -554,7 +554,7 @@ async function startStudio() {
   bindingUI = await openBindingEditor(ctx, 'manualOpenBuild', [], showSaved, () => {
     showStudioResult(studioText('编辑已结束', 'Editor closed'), studioText('可以关闭此标签页并回到 Coo。', 'You can close this tab and return to Coo.'));
   });
-  if (data.draft) showStudioToast(studioText('已恢复最近一次暂存的草稿。', 'Restored the latest staged draft.'), 'ok');
+  if (data.draft) showStudioToast(studioText('已恢复上次编辑的草稿。', 'Restored the latest staged draft.'), 'ok');
 }
 
 startStudio().catch(error => showStudioResult(studioText('编辑器打开失败', 'Editor unavailable'), error.message));
